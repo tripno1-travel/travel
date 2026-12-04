@@ -22,13 +22,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - name: 저장소 체크아웃 (필요한 파일만)
+      - name: 저장소 체크아웃 (필요한 폴더만)
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
           sparse-checkout: |
-            data.json
-            sitemap.xml
             p
             scripts
 
@@ -38,10 +36,14 @@ jobs:
           python-version: "3.12"
 
       - name: 새 여행 글 반영 (data.json · p/ · sitemap.xml)
-        run: python3 scripts/update_travel.py
+        run: python3 scripts/update_travel.py --report /tmp/travel-report.md
 
       - name: 결과 검증
         run: python3 scripts/update_travel.py --check
+
+      - name: 실행 요약 남기기
+        if: always()
+        run: cat /tmp/travel-report.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: 변경분 커밋 · 푸시
         run: |
@@ -55,4 +57,8 @@ jobs:
           COUNT=$(git diff --cached --numstat -- 'p/*.html' | wc -l | tr -d ' ')
           STAMP=$(TZ=Asia/Seoul date +'%Y-%m-%d %H:%M')
           git commit -m "chore: 여행 글 자동 업데이트 ${STAMP} KST (상세 페이지 ${COUNT}건)"
-          git push origin HEAD:main
+          if ! git push origin HEAD:main; then
+            echo "푸시 실패 → 최신 main 으로 rebase 후 재시도"
+            git pull --rebase --autostash origin main || git rebase --abort || true
+            git push origin HEAD:main
+          fi

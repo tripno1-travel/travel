@@ -165,18 +165,28 @@ def urllib_unquote(text):
 # 여행 글 판별
 # ---------------------------------------------------------------------------
 
-# 여행이 아닌 글(앱테크·운세·퀴즈·환율·리빙·쇼핑)을 걸러내는 강한 신호
-NOT_TRAVEL = [
+# 제목에 있으면 무조건 여행 글이 아닌 신호 (앱테크·운세·퀴즈·환율·쇼핑·리빙)
+TIER1_EXCLUDE = [
     "퀴즈", "정답", "운세", "띠별", "행운의 띠", "앱테크", "출석체크",
     "토스", "케이뱅크", "카카오뱅크", "카카오페이", "모니모", "모니스쿨",
-    "이모지", "포인트 적립", "소멸", "환율", "엔화", "달러", "금시세",
-    "금값", "코스피", "코스닥", "나스닥", "주식", "ETF", "청약", "대출",
-    "금리", "예금", "적금", "보험", "연말정산", "종합소득세", "지원금",
-    "정부지원", "마운자로", "경량패딩", "패딩 추천", "가습기", "난방텐트",
-    "크리스마스트리", "미용실", "헤어", "과메기", "다이소", "올리브영",
-    "쿠팡", "김치냉장고", "로봇청소기", "공기청정기", "비데", "전기요",
-    "선풍기", "에어컨", "제습기", "빨래건조대", "수납장", "매트리스",
+    "이모지", "포인트 적립", "환율", "엔화", "달러", "금시세", "금값",
+    "코스피", "코스닥", "나스닥", "주식", "ETF", "청약", "대출", "예금",
+    "적금", "연말정산", "종합소득세", "지원금", "정부지원", "마운자로",
+    "경량패딩", "패딩", "가습기", "난방텐트", "난방 텐트", "크리스마스트리",
+    "미용실", "과메기", "다이소", "올리브영", "김치냉장고", "로봇청소기",
+    "공기청정기", "비데", "제습기", "빨래건조대", "수납장", "매트리스",
+    "초음파 세척", "블로그 리포트",
 ]
+
+# 여행 글에도 흔히 나오는 말 → 여행 신호가 함께 있을 때만 통과
+TIER2_EXCLUDE = ["보험", "금리", "소멸", "마일리지", "쿠폰", "할인코드",
+                 "할인 코드", "프로모션", "이벤트"]
+
+# 판정을 흐리는 합성어는 미리 지운다 (포토스팟 → '토스' 오인 방지)
+SAFE_COMPOUNDS = ["포토스팟", "포토존", "포토 스팟"]
+
+# 여행 글이 아닌 글을 거르는 데 쓰는 보조 목록 (본문 가중치용)
+SOFT_EXCLUDE = ["환전", "마일리지", "적립", "이벤트"]
 
 # 여행 글임을 알려주는 신호
 TRAVEL_WORDS = [
@@ -187,6 +197,12 @@ TRAVEL_WORDS = [
     "버스투어", "당일치기", "1박2일", "2박3일", "여행지", "코스", "맛집",
     "카페", "해변", "해수욕장", "스키장", "캠핑", "글램핑", "디즈니",
     "유니버설", "USJ", "에버랜드", "롯데월드", "수족관", "박물관", "전망대",
+    "마켓", "크리스마스", "야경", "배편", "페리", "KTX", "기차", "열차",
+    "주차", "짐보관", "사우나", "스파", "가볼만한", "나들이", "드라이브",
+    "워터파크", "비행기", "템플스테이", "스키", "리프트", "계곡", "야시장",
+    "놀이공원", "캠핑장", "차박", "수영장", "서핑", "요트", "섬여행", "호캉스",
+    "입장료", "레고랜드", "캐리비안베이", "고속도로", "시외버스", "공항버스",
+    "여권", "노면전차", "전차", "유람선",
 ]
 
 # 당일치기·투어 글이 '여행 정보'로 흘러가지 않게 하는 유형 신호
@@ -202,22 +218,52 @@ TYPE_SPOT = ["축제", "명소", "일루미네이션", "벚꽃", "단풍", "불�
              "해변", "수족관", "테마파크", "공원"]
 
 
+def _has_anchor(text):
+    """여행 글임을 확실히 알려주는 단어(유형·지역)가 있는지."""
+    for w in TRAVEL_WORDS:
+        if w in text:
+            return True
+    for rule in REGION_RULES:
+        for key in rule["keys"]:
+            if key in text:
+                return True
+    return False
+
+
 def is_travel(title, tags, body_head=""):
-    text = " ".join([title] + list(tags) + [body_head])
-    low = text.lower()
+    """제목의 강한 비여행 신호는 바로 제외하고, 나머지는 여행 신호 점수로 판단."""
+    clean_title = title
+    for comp in SAFE_COMPOUNDS:
+        clean_title = clean_title.replace(comp, "")
+    for w in TIER1_EXCLUDE:
+        if w in clean_title:
+            return False
+    if not _has_anchor(clean_title):
+        for w in TIER2_EXCLUDE:
+            if w in clean_title:
+                return False
+
+    text = clean_title + " " + " ".join(tags) + " " + body_head[:400]
     score = 0
     for w in TRAVEL_WORDS:
         if w in text:
             score += 2
-    for w in NOT_TRAVEL:
-        if w in text:
-            score -= 4
-    # 제목에 여행 단어가 있으면 가산
-    for w in TRAVEL_WORDS:
-        if w in title:
+        if w in clean_title:
             score += 2
-    if "여행" in title and score <= 0:
-        score += 0
+    for rule in REGION_RULES:
+        for key in rule["keys"]:
+            if key in clean_title:
+                score += 4
+                break
+            if any(key in t for t in tags):
+                score += 2
+                break
+            if key in body_head:
+                score += 1
+                break
+    for w in SOFT_EXCLUDE:
+        if w in clean_title:
+            score -= 2
     return score >= 4
 
 
@@ -336,29 +382,37 @@ REGION_RULES = [
      "rg": "미주·오세아니아", "ci": "캐나다"},
     # ---- 국내 ----
     {"keys": ["서울", "홍대", "강남", "명동", "여의도", "잠실", "성수",
-              "을지로", "북촌", "한남", "경복궁", "남산"], "s": "국내",
+              "을지로", "북촌", "한남", "경복궁", "남산", "광화문", "한강",
+              "북한산", "익선동", "연남", "망원", "건대", "노원", "동대문"],
+     "s": "국내",
      "c": "국내", "rg": "서울", "ci": "서울"},
     {"keys": ["인천", "송도", "강화도", "영종도", "을왕리", "월미도",
               "소래포구"], "s": "국내", "c": "국내", "rg": "인천", "ci": "인천"},
     {"keys": ["에버랜드", "용인", "이천", "포천", "가평", "파주", "양평",
               "오산", "의왕", "남양주", "하남", "김포", "안산", "화성",
-              "여주", "경기 광주", "수원", "광명", "부천", "고양"], "s": "국내",
+              "여주", "경기 광주", "수원", "광명", "부천", "고양", "양주",
+              "시흥", "평택", "안성", "구리", "과천", "화담숲", "곤지암",
+              "오이도", "대부도"], "s": "국내",
      "c": "국내", "rg": "경기", "ci": "경기"},
     {"keys": ["강릉", "속초", "춘천", "평창", "홍천", "양양", "인제", "동해",
               "태백", "원주", "정선", "화천", "철원", "설악산", "알펜시아",
+              "비발디파크", "웰리힐리", "용평", "휘닉스파크", "오크밸리",
               "강원"], "s": "국내", "c": "국내", "rg": "강원", "ci": "강원"},
     {"keys": ["제주", "서귀포", "애월", "협재", "성산", "중문", "우도",
               "한라산", "제주도"], "s": "국내", "c": "국내", "rg": "제주",
      "ci": "제주"},
     {"keys": ["부산", "해운대", "광안리", "기장", "경주", "포항", "안동",
               "대구", "울산", "김해", "거제", "통영", "남해", "진주", "창원",
-              "양산", "문경", "청도", "경상"], "s": "국내", "c": "국내",
+              "양산", "문경", "청도", "구미", "영주", "울진", "하동", "김천",
+              "밀양", "사천", "거창", "경상"], "s": "국내", "c": "국내",
      "rg": "경상", "ci": "부산"},
     {"keys": ["전주", "군산", "익산", "목포", "여수", "순천", "광주", "담양",
-              "보성", "완도", "진도", "남원", "무주", "전라", "전북", "전남"],
+              "보성", "완도", "진도", "남원", "무주", "부안", "고창", "정읍",
+              "해남", "강진", "영암", "덕유산", "전라", "전북", "전남"],
      "s": "국내", "c": "국내", "rg": "전라", "ci": "전라"},
     {"keys": ["대전", "청주", "충주", "제천", "단양", "태안", "보령", "아산",
-              "공주", "부여", "서산", "당진", "괴산", "충청", "충북", "충남"],
+              "공주", "부여", "서산", "당진", "괴산", "천안", "세종", "음성",
+              "진천", "옥천", "영동", "충청", "충북", "충남"],
      "s": "국내", "c": "국내", "rg": "충청", "ci": "충청"},
 ]
 
@@ -1034,6 +1088,20 @@ def build_entry(post):
     return entry
 
 
+def write_report(path, before, added, lines):
+    if not path:
+        return
+    stamp = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+    head = [f"## 여행 글 자동 업데이트 · {stamp}",
+            f"- 반영 전 {len(before)}건 → 반영 후 {len(before) + len(added)}건",
+            f"- 이번에 추가 {len(added)}건"]
+    body = head + (lines if lines else ["- 변경 없음"])
+    try:
+        Path(path).write_text("\n".join(body) + "\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"! 리포트 기록 실패: {exc}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="파일을 쓰지 않음")
@@ -1041,8 +1109,11 @@ def main():
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--pages", type=int, default=3,
                     help="RSS 누락 시 보조 목록 페이지 수")
+    ap.add_argument("--report", default="",
+                    help="실행 요약을 남길 마크다운 파일 경로")
     args = ap.parse_args()
 
+    report = []
     data = load_data()
     known_n = {e.get("n") for e in data if e.get("n")}
     known_url = {e.get("url", "").split("?")[0] for e in data if e.get("url")}
@@ -1092,6 +1163,7 @@ def main():
 
     if not new_posts:
         print("추가할 글이 없습니다. (변경 없음)")
+        write_report(args.report, data, [], [])
         return 0
 
     added = []
@@ -1107,13 +1179,17 @@ def main():
         if "skip" in entry:
             print(f"  · 제외({entry['skip']}): {entry['title'][:40]}")
             skipped.append((post["n"], entry["skip"]))
+            report.append(f"- 제외 · {entry['title'][:70]} ({entry['skip']})")
             continue
         added.append(entry)
         print(f"  + 반영: {entry['t'][:44]} [{entry['s']}/{entry['c']}/"
               f"{entry['rg']}/{entry['ci']}] {entry['ty']}")
+        report.append(f"- 추가 · {entry['t'][:70]} [{entry['c']}/{entry['ci']}/"
+                      f"{entry['ty']}] /p/{entry['slug']}.html")
 
     if not added:
         print("여행 글이 없습니다. (변경 없음)")
+        write_report(args.report, data, [], report)
         return 0
 
     # 2) 파일 반영
@@ -1151,6 +1227,7 @@ def main():
 
     print(f"완료: 글 {dump_n}건( +{len(new_entries)} ), "
           f"페이지 {len(created)}건, 사이트맵 {sitemap_count}건")
+    write_report(args.report, data, new_entries, report)
     return 0
 
 
