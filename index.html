@@ -35,7 +35,7 @@ h2{font-size:20px;margin:30px 0 6px} .sub{color:#7a8699;font-size:13px;margin:0 
 .card{background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 1px 5px rgba(20,40,60,.08);display:flex;flex-direction:column}
 .card img{width:100%;height:155px;object-fit:cover}.card>a{display:block}.tilink{flex:1;color:inherit;text-decoration:none;display:block}.ph{height:155px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:17px;background:linear-gradient(120deg,#5b8dd9,#7cc7b8)}
 .bd{padding:13px;display:flex;flex-direction:column;gap:8px;flex:1}.tags span{background:#e8f4f3;color:#0e7c86;font-size:12px;padding:3px 8px;border-radius:999px;margin-right:4px}
-.ti{font-size:15px;font-weight:600;line-height:1.45;flex:1}.btns{display:flex;gap:8px}.btns a{flex:1;text-align:center;padding:11px 4px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:700}
+.ti{font-size:15px;font-weight:600;line-height:1.45;flex:1}.no-badge{display:inline-block;background:#0e7c86;color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:800;margin-right:6px;vertical-align:2px}.btns{display:flex;gap:8px}.btns a{flex:1;text-align:center;padding:11px 4px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:700}
 .buy{background:#ff5a5f;color:#fff}.rev{border:1px solid #c8d2dd;color:#33404f}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.chip{padding:8px 14px;border:1px solid #d5dde5;background:#fff;border-radius:999px;cursor:pointer;font-size:14px}.chip.on{background:#0e7c86;color:#fff;border-color:#0e7c86}
 .back{margin:18px 0 0;background:none;border:0;color:#0e7c86;font-size:15px;font-weight:700;cursor:pointer;padding:0}
@@ -43,7 +43,7 @@ h2{font-size:20px;margin:30px 0 6px} .sub{color:#7a8699;font-size:13px;margin:0 
 .hide{display:none}footer{text-align:center;color:#9aa7b5;font-size:12px;padding:24px}
 </style><meta name="google-adsense-account" content="ca-pub-7295173736023787"><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7295173736023787" crossorigin="anonymous"></script></head><body>
 <div class="hero"><h1>인포투데이 트래블</h1><p>나라별·도시별로 숙소와 투어를 한눈에 찾고, 바로 예약하세요</p>
-<div class="srch"><input id="q" placeholder="도시, 숙소, 투어 이름으로 검색"><button onclick="goSearch()">검색</button></div></div>
+<div class="srch"><input id="q" placeholder="도시, 숙소, 투어 이름 또는 번호(예: 1번)로 검색"><button onclick="goSearch()">검색</button></div></div>
 <div class="layout"><div class="main">
 <div class="wrap" id="home">
 <div class="tierbar">
@@ -68,7 +68,7 @@ let cur=[],shown=24,sublist=[],subkey='';
 let full=false;
 function imgErr(el){var r=el.getBoundingClientRect();var d=document.createElement('div');d.style.width=r.width?r.width+'px':'100%';d.style.height=r.height?r.height+'px':'150px';d.style.background='linear-gradient(120deg,#5b8dd9,#7cc7b8)';d.style.display='flex';d.style.alignItems='center';d.style.justifyContent='center';d.style.color='#fff';d.style.fontWeight='700';d.style.fontSize='15px';d.style.textAlign='center';d.style.padding='8px';d.style.boxSizing='border-box';d.textContent=el.getAttribute('data-ph')||'';el.replaceWith(d)}
 
-function card(d){var u='/p/'+d.slug+'.html';return '<div class="card" onclick="cardClick(event,\''+d.slug+'\')">'+(d.img?'<a href="'+u+'"><img src="'+d.img+'" loading="lazy" alt="'+d.ci+' · '+d.c+' · '+d.ty+'" data-ph="'+d.ci+' · '+d.c+'" onerror="imgErr(this)"></a>':'<a href="'+u+'"><div class="ph">'+d.ci+' · '+d.c+'</div></a>')+'<div class="bd"><div class="tags"><span>'+d.c+'</span><span>'+d.ci+'</span><span>'+d.ty+'</span></div><a href="'+u+'" class="tilink"><div class="ti">'+d.t+'</div></a></div></div>'}
+function card(d){var u='/p/'+d.slug+'.html';return '<div class="card" onclick="cardClick(event,\''+d.slug+'\')">'+(d.img?'<a href="'+u+'"><img src="'+d.img+'" loading="lazy" alt="'+d.ci+' · '+d.c+' · '+d.ty+'" data-ph="'+d.ci+' · '+d.c+'" onerror="imgErr(this)"></a>':'<a href="'+u+'"><div class="ph">'+d.ci+' · '+d.c+'</div></a>')+'<div class="bd"><div class="tags"><span>'+d.c+'</span><span>'+d.ci+'</span><span>'+d.ty+'</span></div><a href="'+u+'" class="tilink"><div class="ti">'+(d.insta_no?'<span class="no-badge">No.'+d.insta_no+'</span> ':'')+d.t+'</div></a></div></div>'}
 function grp(items,key){const m=new Map();items.forEach(d=>{const k=d[key];if(!k||k=='기타'||k=='전체')return;if(!m.has(k))m.set(k,{n:0,img:''});const g=m.get(k);g.n++;if(!g.img&&d.img)g.img=d.img});return [...m.entries()].sort((a,b)=>b[1].n-a[1].n)}
 function dcard(k,g,fn){return '<div class="dcard" onclick="'+fn+'(\''+k+'\')">'+k+'<small>'+g.n+'개 글</small></div>'}
 function show(id){['home','listview'].forEach(x=>document.getElementById(x).classList.toggle('hide',x!=id));window.scrollTo(0,0)}
@@ -90,7 +90,7 @@ function renderSub(sel,sk){if(sk)subkey=sk;const el=document.getElementById('sub
 function draw(){document.getElementById('lcount').textContent='총 '+sublist.length+'개';document.getElementById('lgrid').innerHTML=sublist.slice(0,shown).map(card).join('');document.getElementById('morebtn').classList.toggle('hide',shown>=sublist.length)}
 function more(){shown+=24;draw()}
 function goHome(){show('home')}
-function goSearch(){dataReady.then(function(){var v=document.getElementById('q').value.trim();if(!v)return;document.getElementById('destgrid').innerHTML='';var r=D.filter(function(d){return d.t.includes(v)});r.sort(function(a,b){return ((b.t.startsWith(v+' ')?1:0)-(a.t.startsWith(v+' ')?1:0))});openPosts(r,'"'+v+'" 검색 결과','c')})}
+function goSearch(){dataReady.then(function(){var v=document.getElementById('q').value.trim();if(!v)return;document.getElementById('destgrid').innerHTML='';var r=D.filter(function(d){return d.t.includes(v)});r.sort(function(a,b){return ((b.t.startsWith(v+' ')?1:0)-(a.t.startsWith(v+' ')?1:0))});var m=v.match(/^(\d+)\s*번?$/);if(m){var n=parseInt(m[1],10);var hit=D.filter(function(d){return d.insta_no==n});if(hit.length){r=hit.concat(r.filter(function(d){return d.insta_no!=n}))}}openPosts(r,'"'+v+'" 검색 결과','c')})}
 document.getElementById('q').addEventListener('keydown',e=>{if(e.key=='Enter')goSearch()});
 
 const _openPosts=openPosts;
