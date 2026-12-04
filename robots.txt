@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://tripno1-travel.github.io/travel/sitemap.xml
