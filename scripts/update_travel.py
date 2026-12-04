@@ -1,0 +1,1158 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+trip.infotoday.kr (tripno1-travel/travel) 증분 업데이트 스크립트
+
+네이버 블로그 rkwhr83 의 새 여행 글만 골라
+  - data.json 맨 앞에 항목 추가
+  - /p/{slug}.html 상세 페이지 생성
+  - sitemap.xml 에 URL 추가
+만 수행한다. 기존 글·이미지·HTML 은 건드리지 않는다.
+
+사용법
+  python3 scripts/update_travel.py            # 실제 반영
+  python3 scripts/update_travel.py --dry-run  # 변경 미리보기(파일 미기록)
+  python3 scripts/update_travel.py --check    # 현재 저장소 정합성만 검사
+  python3 scripts/update_travel.py --limit 1  # 이번 실행에서 최대 1건
+"""
+
+import argparse
+import html as html_mod
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+KST = timezone(timedelta(hours=9))
+
+BLOG_ID = "rkwhr83"
+SITE = "https://trip.infotoday.kr"
+BRAND = "인포투데이 트래블"
+ADSENSE = "ca-pub-7295173736023787"
+RSS_URL = f"https://rss.blog.naver.com/{BLOG_ID}.xml"
+UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+      "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+      "Mobile/15E148 Safari/604.1")
+
+DATA_PATH = ROOT / "data.json"
+SITEMAP_PATH = ROOT / "sitemap.xml"
+P_DIR = ROOT / "p"
+
+KEY_ORDER = ["t", "s", "c", "rg", "ci", "ty", "aff", "img", "url",
+             "n", "gm", "vt", "ds", "kw", "slug"]
+
+# ---------------------------------------------------------------------------
+# 네트워크
+# ---------------------------------------------------------------------------
+
+
+def http_get(url, timeout=30, retries=3):
+    last = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA,
+                "Accept-Language": "ko-KR,ko;q=0.9",
+                "Referer": "https://m.blog.naver.com/",
+            })
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt < retries - 1:
+                time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"요청 실패 {url}: {last}")
+
+
+def decode(raw):
+    for enc in ("utf-8", "euc-kr"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "ignore")
+
+
+# ---------------------------------------------------------------------------
+# RSS / 글 목록
+# ---------------------------------------------------------------------------
+
+
+def parse_rss(xml_text):
+    root = ET.fromstring(xml_text)
+    posts = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        guid = (item.findtext("guid") or "").strip()
+        desc = item.findtext("description") or ""
+        pub = (item.findtext("pubDate") or "").strip()
+        tags = []
+        for tag_el in item.findall("tag"):
+            for tok in (tag_el.text or "").split(","):
+                tok = tok.strip()
+                if tok and tok not in tags:
+                    tags.append(tok)
+        num = None
+        for cand in (guid, link):
+            m = re.search(r"/(\d{6,})(?:\?|$)", cand)
+            if m:
+                num = int(m.group(1))
+                break
+        if not num:
+            continue
+        img = ""
+        m = re.search(r'<img[^>]+src="([^"]+)"', desc)
+        if m:
+            img = html_mod.unescape(m.group(1))
+        published = None
+        if pub:
+            try:
+                published = parsedate_to_datetime(pub).astimezone(KST)
+            except Exception:  # noqa: BLE001
+                published = None
+        posts.append({
+            "n": num, "title": title, "link": link, "img": img,
+            "tags": tags, "published": published,
+            "url": f"https://blog.naver.com/{BLOG_ID}/{num}",
+        })
+    # 최신순
+    posts.sort(key=lambda p: (p["n"]), reverse=True)
+    return posts
+
+
+def fetch_title_list(pages=3):
+    """RSS 가 비었거나 일부 누락됐을 때 쓰는 보조 목록 (PostTitleListAsync)."""
+    posts = []
+    for page in range(1, pages + 1):
+        url = ("https://blog.naver.com/PostTitleListAsync.naver"
+               f"?blogId={BLOG_ID}&viewdate=&currentPage={page}"
+               "&categoryNo=0&parentCategoryNo=&countPerPage=5")
+        try:
+            text = decode(http_get(url, timeout=20))
+        except Exception:  # noqa: BLE001
+            break
+        found = re.findall(
+            r'"logNo":"(\d+)".*?"title":"([^"]*)".*?"addDate":"(\d{4})-(\d{2})-(\d{2})',
+            text)
+        if not found:
+            break
+        for log_no, title, y, mo, d in found:
+            n = int(log_no)
+            t = urllib_unquote(title)
+            posts.append({
+                "n": n, "title": t,
+                "url": f"https://blog.naver.com/{BLOG_ID}/{n}",
+                "img": "", "tags": [],
+                "published": datetime(int(y), int(mo), int(d), 9, 0, tzinfo=KST),
+            })
+    return posts
+
+
+def urllib_unquote(text):
+    import urllib.parse
+    return urllib.parse.unquote_plus(text).replace("+", " ")
+
+
+# ---------------------------------------------------------------------------
+# 여행 글 판별
+# ---------------------------------------------------------------------------
+
+# 여행이 아닌 글(앱테크·운세·퀴즈·환율·리빙·쇼핑)을 걸러내는 강한 신호
+NOT_TRAVEL = [
+    "퀴즈", "정답", "운세", "띠별", "행운의 띠", "앱테크", "출석체크",
+    "토스", "케이뱅크", "카카오뱅크", "카카오페이", "모니모", "모니스쿨",
+    "이모지", "포인트 적립", "소멸", "환율", "엔화", "달러", "금시세",
+    "금값", "코스피", "코스닥", "나스닥", "주식", "ETF", "청약", "대출",
+    "금리", "예금", "적금", "보험", "연말정산", "종합소득세", "지원금",
+    "정부지원", "마운자로", "경량패딩", "패딩 추천", "가습기", "난방텐트",
+    "크리스마스트리", "미용실", "헤어", "과메기", "다이소", "올리브영",
+    "쿠팡", "김치냉장고", "로봇청소기", "공기청정기", "비데", "전기요",
+    "선풍기", "에어컨", "제습기", "빨래건조대", "수납장", "매트리스",
+]
+
+# 여행 글임을 알려주는 신호
+TRAVEL_WORDS = [
+    "여행", "투어", "숙소", "호텔", "리조트", "료칸", "온천", "펜션",
+    "풀빌라", "게하", "호스텔", "민박", "숙박", "객실", "항공", "항공권",
+    "공항", "이심", "유심", "로밍", "관광", "축제", "명소", "일루미네이션",
+    "벚꽃", "단풍", "렌터카", "패스", "티켓", "입장권", "크루즈", "시티투어",
+    "버스투어", "당일치기", "1박2일", "2박3일", "여행지", "코스", "맛집",
+    "카페", "해변", "해수욕장", "스키장", "캠핑", "글램핑", "디즈니",
+    "유니버설", "USJ", "에버랜드", "롯데월드", "수족관", "박물관", "전망대",
+]
+
+# 당일치기·투어 글이 '여행 정보'로 흘러가지 않게 하는 유형 신호
+TYPE_TOUR = ["투어", "티켓", "입장권", "패스", "이심", "유심", "로밍",
+             "렌터카", "크루즈", "픽업", "버스투어", "시티투어", "열차",
+             "스카이라이너", "디즈니", "유니버설", "USJ", "에버랜드",
+             "롯데월드", "공항철도", "철도패스", "JR패스", "관광버스"]
+TYPE_STAY = ["숙소", "호텔", "리조트", "료칸", "펜션", "풀빌라", "게하",
+             "호스텔", "민박", "숙박", "객실", "글램핑", "캠핑장", "온천숙",
+             "한옥스테이", "독채"]
+TYPE_SPOT = ["축제", "명소", "일루미네이션", "벚꽃", "단풍", "불꽃",
+             "야경", "가볼만한 곳", "관광지", "랜드마크", "전망대", "해수욕장",
+             "해변", "수족관", "테마파크", "공원"]
+
+
+def is_travel(title, tags, body_head=""):
+    text = " ".join([title] + list(tags) + [body_head])
+    low = text.lower()
+    score = 0
+    for w in TRAVEL_WORDS:
+        if w in text:
+            score += 2
+    for w in NOT_TRAVEL:
+        if w in text:
+            score -= 4
+    # 제목에 여행 단어가 있으면 가산
+    for w in TRAVEL_WORDS:
+        if w in title:
+            score += 2
+    if "여행" in title and score <= 0:
+        score += 0
+    return score >= 4
+
+
+# ---------------------------------------------------------------------------
+# 지역 / 유형 추론
+# ---------------------------------------------------------------------------
+
+REGION_RULES = [
+    # ---- 일본 ----
+    {"keys": ["삿포로", "홋카이도", "오타루", "비에이", "후라노", "아사히카와",
+              "하코다테", "노보리베쓰", "죠잔케이"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "삿포로"},
+    {"keys": ["가와구치코", "가와구치호", "후지산", "야마나카호", "오이시공원",
+              "시라이토", "아라쿠라야마"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "가와구치코"},
+    {"keys": ["시즈오카", "하코네", "이즈"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "시즈오카"},
+    {"keys": ["도쿄", "신주쿠", "시부야", "나리타", "하네다", "우에노",
+              "아사쿠사", "긴자", "오다이바", "디즈니랜드", "디즈니씨",
+              "하라주쿠", "이케부쿠로"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "도쿄"},
+    {"keys": ["오사카", "교토", "나라", "고베", "아라시야마", "유니버설",
+              "도톤보리", "난바", "우메다", "아리마온천"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "오사카"},
+    {"keys": ["후쿠오카", "기타큐슈", "하카타", "모지코", "고쿠라", "벳푸",
+              "유후인", "구로카와", "하우스텐보스", "나가사키", "구마모토",
+              "가고시마", "오이타", "벳푸"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "후쿠오카"},
+    {"keys": ["유후인"], "s": "해외", "c": "일본", "rg": "일본", "ci": "유후인"},
+    {"keys": ["오키나와", "나하", "이시가키", "미야코지마", "세소코"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "오키나와"},
+    {"keys": ["마쓰야마", "도고온천", "오즈", "우치코", "시모나다", "이마바리"],
+     "s": "해외", "c": "일본", "rg": "일본", "ci": "마쓰야마"},
+    {"keys": ["나고야", "다카야마", "시라카와고", "기후", "기후현"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "나고야"},
+    {"keys": ["니가타", "사도가", "나에바"], "s": "해외", "c": "일본",
+     "rg": "일본", "ci": "니가타"},
+    {"keys": ["요나고", "돗토리", "시마네", "마쓰에", "이즈모"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "요나고"},
+    {"keys": ["센다이", "긴잔온천", "야마가타", "미야기"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "기타"},
+    {"keys": ["일본", "japan"], "s": "해외", "c": "일본", "rg": "일본",
+     "ci": "전체"},
+    # ---- 태국 ----
+    {"keys": ["방콕", "파타야", "아유타야"], "s": "해외", "c": "태국",
+     "rg": "태국", "ci": "방콕"},
+    {"keys": ["치앙마이", "치앙라이"], "s": "해외", "c": "태국", "rg": "태국",
+     "ci": "치앙마이"},
+    {"keys": ["푸켓", "피피섬", "카오락"], "s": "해외", "c": "태국", "rg": "태국",
+     "ci": "푸켓"},
+    {"keys": ["태국", "끄라비", "코사무이"], "s": "해외", "c": "태국",
+     "rg": "태국", "ci": "전체"},
+    # ---- 동남아·아시아 ----
+    {"keys": ["다낭", "호이안", "하노이", "호치민", "푸꾸옥", "나트랑",
+              "사파", "하롱베이"], "s": "해외", "c": "베트남", "rg": "아시아",
+     "ci": "다낭"},
+    {"keys": ["타이베이", "가오슝", "타이중", "지우펀", "화롄"], "s": "해외",
+     "c": "대만", "rg": "아시아", "ci": "타이베이"},
+    {"keys": ["홍콩", "침사추이", "란타우"], "s": "해외", "c": "홍콩",
+     "rg": "아시아", "ci": "홍콩"},
+    {"keys": ["마카오"], "s": "해외", "c": "마카오", "rg": "아시아",
+     "ci": "마카오"},
+    {"keys": ["싱가포르", "센토사"], "s": "해외", "c": "싱가포르",
+     "rg": "아시아", "ci": "싱가포르"},
+    {"keys": ["코타키나발루", "쿠알라룸푸르", "말레이시아", "랑카위"], "s": "해외",
+     "c": "말레이시아", "rg": "아시아", "ci": "코타키나발루"},
+    {"keys": ["몽골", "울란바토르", "테를지"], "s": "해외", "c": "몽골",
+     "rg": "아시아", "ci": "몽골"},
+    {"keys": ["세부", "보라카이", "보홀", "필리핀", "마닐라"], "s": "해외",
+     "c": "필리핀", "rg": "아시아", "ci": "세부"},
+    {"keys": ["발리", "인도네시아", "자카르타"], "s": "해외", "c": "인도네시아",
+     "rg": "아시아", "ci": "발리"},
+    {"keys": ["씨엠립", "캄보디아", "앙코르와트"], "s": "해외", "c": "캄보디아",
+     "rg": "아시아", "ci": "씨엠립"},
+    {"keys": ["상하이", "베이징", "칭다오", "시안", "장자제", "중국"], "s": "해외",
+     "c": "중국", "rg": "아시아", "ci": "전체"},
+    {"keys": ["아시아", "동남아"], "s": "해외", "c": "기타", "rg": "아시아",
+     "ci": "전체"},
+    # ---- 유럽 ----
+    {"keys": ["바르셀로나", "마드리드", "세비야", "그라나다", "스페인"], "s": "해외",
+     "c": "스페인", "rg": "유럽", "ci": "바르셀로나"},
+    {"keys": ["파리", "니스", "프랑스"], "s": "해외", "c": "프랑스",
+     "rg": "유럽", "ci": "파리"},
+    {"keys": ["로마", "베네치아", "밀라노", "피렌체", "이탈리아"], "s": "해외",
+     "c": "이탈리아", "rg": "유럽", "ci": "로마"},
+    {"keys": ["프라하", "체코"], "s": "해외", "c": "체코", "rg": "유럽",
+     "ci": "프라하"},
+    {"keys": ["비엔나", "빈", "할슈타트", "오스트리아"], "s": "해외",
+     "c": "오스트리아", "rg": "유럽", "ci": "비엔나"},
+    {"keys": ["이스탄불", "튀르키예", "터키", "카파도키아"], "s": "해외",
+     "c": "튀르키예", "rg": "유럽", "ci": "이스탄불"},
+    {"keys": ["런던", "영국"], "s": "해외", "c": "영국", "rg": "유럽",
+     "ci": "런던"},
+    {"keys": ["스위스", "취리히", "인터라켄"], "s": "해외", "c": "스위스",
+     "rg": "유럽", "ci": "인터라켄"},
+    {"keys": ["독일", "베를린", "뮌헨"], "s": "해외", "c": "독일",
+     "rg": "유럽", "ci": "베를린"},
+    {"keys": ["포르투갈", "리스본"], "s": "해외", "c": "포르투갈",
+     "rg": "유럽", "ci": "리스본"},
+    {"keys": ["크로아티아", "두브로브니크"], "s": "해외", "c": "크로아티아",
+     "rg": "유럽", "ci": "두브로브니크"},
+    {"keys": ["네덜란드", "암스테르담"], "s": "해외", "c": "네덜란드",
+     "rg": "유럽", "ci": "암스테르담"},
+    {"keys": ["그리스", "아테네", "산토리니"], "s": "해외", "c": "그리스",
+     "rg": "유럽", "ci": "아테네"},
+    {"keys": ["유럽"], "s": "해외", "c": "기타", "rg": "유럽", "ci": "전체"},
+    # ---- 미주·오세아니아 ----
+    {"keys": ["괌", "사이판", "하와이", "미국", "뉴욕", "로스앤젤레스",
+              "라스베이거스", "샌프란시스코"], "s": "해외", "c": "미국",
+     "rg": "미주·오세아니아", "ci": "미국"},
+    {"keys": ["호주", "시드니", "멜버른", "골드코스트"], "s": "해외",
+     "c": "호주", "rg": "미주·오세아니아", "ci": "호주"},
+    {"keys": ["뉴질랜드", "오클랜드"], "s": "해외", "c": "뉴질랜드",
+     "rg": "미주·오세아니아", "ci": "뉴질랜드"},
+    {"keys": ["캐나다", "밴쿠버", "토론토"], "s": "해외", "c": "캐나다",
+     "rg": "미주·오세아니아", "ci": "캐나다"},
+    # ---- 국내 ----
+    {"keys": ["서울", "홍대", "강남", "명동", "여의도", "잠실", "성수",
+              "을지로", "북촌", "한남", "경복궁", "남산"], "s": "국내",
+     "c": "국내", "rg": "서울", "ci": "서울"},
+    {"keys": ["인천", "송도", "강화도", "영종도", "을왕리", "월미도",
+              "소래포구"], "s": "국내", "c": "국내", "rg": "인천", "ci": "인천"},
+    {"keys": ["에버랜드", "용인", "이천", "포천", "가평", "파주", "양평",
+              "오산", "의왕", "남양주", "하남", "김포", "안산", "화성",
+              "여주", "경기 광주", "수원", "광명", "부천", "고양"], "s": "국내",
+     "c": "국내", "rg": "경기", "ci": "경기"},
+    {"keys": ["강릉", "속초", "춘천", "평창", "홍천", "양양", "인제", "동해",
+              "태백", "원주", "정선", "화천", "철원", "설악산", "알펜시아",
+              "강원"], "s": "국내", "c": "국내", "rg": "강원", "ci": "강원"},
+    {"keys": ["제주", "서귀포", "애월", "협재", "성산", "중문", "우도",
+              "한라산", "제주도"], "s": "국내", "c": "국내", "rg": "제주",
+     "ci": "제주"},
+    {"keys": ["부산", "해운대", "광안리", "기장", "경주", "포항", "안동",
+              "대구", "울산", "김해", "거제", "통영", "남해", "진주", "창원",
+              "양산", "문경", "청도", "경상"], "s": "국내", "c": "국내",
+     "rg": "경상", "ci": "부산"},
+    {"keys": ["전주", "군산", "익산", "목포", "여수", "순천", "광주", "담양",
+              "보성", "완도", "진도", "남원", "무주", "전라", "전북", "전남"],
+     "s": "국내", "c": "국내", "rg": "전라", "ci": "전라"},
+    {"keys": ["대전", "청주", "충주", "제천", "단양", "태안", "보령", "아산",
+              "공주", "부여", "서산", "당진", "괴산", "충청", "충북", "충남"],
+     "s": "국내", "c": "국내", "rg": "충청", "ci": "충청"},
+]
+
+DOMESTIC_CITY = {
+    "서울": "서울", "인천": "인천", "부산": "부산", "경주": "경주",
+    "강릉": "강릉", "속초": "속초", "여수": "여수", "전주": "전주",
+    "군산": "군산", "목포": "목포", "포항": "포항", "안동": "안동",
+    "대구": "대구", "대전": "대전", "울산": "울산", "춘천": "춘천",
+    "평창": "평창", "제주": "제주", "서귀포": "서귀포", "태안": "태안",
+    "보령": "보령", "이천": "이천", "용인": "용인", "포천": "포천",
+    "가평": "가평", "오산": "오산", "의왕": "의왕", "양평": "양평",
+}
+
+
+def infer_meta(title, tags, body_head=""):
+    body = body_head or ""
+    best = None
+    best_score = 0
+    for idx, rule in enumerate(REGION_RULES):
+        score = 0
+        for key in rule["keys"]:
+            if key in title:
+                score += 6
+            if any(key in t for t in tags):
+                score += 3
+            if key in body:
+                score += 1
+        if score > best_score:
+            best_score = score
+            best = (idx, rule)
+    if best is None:
+        return {"s": "기타", "c": "기타", "rg": "공통", "ci": "기타"}
+    rule = dict(best[1])
+    # 국내는 도시명을 조금 더 구체적으로
+    if rule["s"] == "국내":
+        for city, ci in DOMESTIC_CITY.items():
+            if city in title:
+                rule["ci"] = ci
+                break
+    return {"s": rule["s"], "c": rule["c"], "rg": rule["rg"], "ci": rule["ci"]}
+
+
+def infer_type(title, tags, body_head=""):
+    text = title + " " + " ".join(tags) + " " + (body_head or "")[:600]
+    scores = {
+        "숙소": sum(2 for w in TYPE_STAY if w in text),
+        "투어·티켓": sum(2 for w in TYPE_TOUR if w in text),
+        "축제·명소": sum(2 for w in TYPE_SPOT if w in text),
+    }
+    # 제목 가중치
+    for w in TYPE_STAY:
+        if w in title:
+            scores["숙소"] += 3
+    for w in TYPE_TOUR:
+        if w in title:
+            scores["투어·티켓"] += 3
+    for w in TYPE_SPOT:
+        if w in title:
+            scores["축제·명소"] += 3
+    best = max(scores, key=lambda k: (scores[k], k == "투어·티켓"))
+    if scores[best] == 0:
+        return "여행 정보"
+    return best
+
+
+def infer_keywords(title, tags):
+    out = []
+    for t in tags:
+        t = re.sub(r"[#\s]+", " ", t).strip()
+        if t and t not in out:
+            out.append(t)
+    if len(out) < 5:
+        # 제목에서 보조 키워드
+        base = re.sub(r"[|｜\[\]()·,?!~'\"“”]", " ", title)
+        for token in base.split():
+            token = token.strip()
+            if len(token) >= 2 and token not in out and not token.isdigit():
+                out.append(token)
+            if len(out) >= 5:
+                break
+    return out[:5]
+
+
+# ---------------------------------------------------------------------------
+# 본문 파싱
+# ---------------------------------------------------------------------------
+
+NOISE_PATTERNS = [
+    "바로가기", "쿠폰 받아", "할인 쿠폰", "최저가 보기", "이웃추가", "서이추",
+    "맞구독", "구독하기", "공감 버튼", "댓글", "제휴", "수수료를", "리워드",
+    "아래 표", "표에서", "지금 확인", "구매하러", "예약하러", "다운받으러",
+    "여기서 잠깐", "공유하기", "URL", "http", "본문 바로", "카톡", "문의",
+]
+
+
+def clean_line(line):
+    line = line.replace("\u200b", "").replace("\xa0", " ")
+    line = line.replace("**", "")
+    line = re.sub(r"\s+", " ", line).strip()
+    return line
+
+
+def is_noise(line):
+    if not line:
+        return True
+    if not re.search(r"[가-힣]", line):
+        return True
+    if line.startswith("#"):
+        return True
+    if len(line) <= 3:
+        return True
+    for pat in NOISE_PATTERNS:
+        if pat in line and len(line) < 70:
+            return True
+    for pat in ("할인쿠폰", "할인 쿠폰", "최저가로", "쿠폰 적용", "최저가 예약",
+                "쿠폰은", "구매 링크", "제휴 링크", "파트너스"):
+        if pat in line:
+            return True
+    for emo in ("🔻", "⬇️", "💕", "👉", "⭐"):
+        if emo in line and len(line) < 40:
+            return True
+    return False
+
+
+def parse_post_html(raw_html):
+    """글 HTML → ({'blocks': [...], 'images': [...], 'links': [...]})"""
+    text = raw_html
+    idx = text.find("se-main-container")
+    if idx > 0:
+        text = text[idx:]
+    parts = re.split(r'(?=<div class="se-component )', text)
+
+    blocks = []
+    images = []
+    links = []
+
+    for part in parts[1:]:
+        m = re.match(r'<div class="se-component ([^"]*)"', part)
+        cls = m.group(1) if m else ""
+        first = cls.split()[0] if cls else ""
+
+        for lm in re.finditer(r'"link"\s*:\s*"([^"]+)"', part):
+            u = html_mod.unescape(lm.group(1)).strip()
+            if u and u not in links:
+                links.append(u)
+
+        if "se-image" in first:
+            sm = re.search(r'"src"\s*:\s*"([^"]+)"', part, re.S)
+            wm = re.search(r'"originalWidth"\s*:\s*"(\d+)"', part)
+            if sm:
+                src = html_mod.unescape(sm.group(1))
+                w = int(wm.group(1)) if wm else 0
+                images.append({"src": src, "w": w})
+            continue
+
+        if first in ("se-oglink", "se-video", "se-map", "se-table",
+                     "se-horizontalLine", "se-sticker", "se-link",
+                     "se-code", "se-file", "se-material", "se-div"):
+            continue
+
+        if first in ("se-text", "se-quotation"):
+            ps = re.findall(
+                r'<p[^>]*class="se-text-paragraph[^"]*"[^>]*>(.*?)</p>',
+                part, re.S)
+            pieces = []
+            for p in ps:
+                raw_line = re.sub(r"<br\s*/?>", " ", p)
+                raw_line = re.sub(r"<[^>]+>", "", raw_line)
+                raw_line = html_mod.unescape(raw_line)
+                raw_line = clean_line(raw_line)
+                if raw_line:
+                    pieces.append(raw_line)
+            line = clean_line(" ".join(pieces))
+            if not line:
+                continue
+            if first == "se-quotation":
+                if re.search(r"[가-힣]", line):
+                    blocks.append({"type": "heading", "text": line})
+                continue
+            if is_noise(line):
+                continue
+            blocks.append({"type": "para", "text": line})
+            continue
+    return {"blocks": blocks, "images": images, "links": links}
+
+
+AFF_HOSTS = ("3ha.in", "myrealt.rip", "myrealtrip", "yeogi.onelink.me",
+             "agoda.com", "klook.com", "trip.com", "expedia", "booking.com",
+             "airbnb", "yanolja", "naver.me", "coupon.infotoday.kr")
+
+
+def pick_affiliate(links):
+    for u in links:
+        low = u.lower()
+        if any(h in low for h in AFF_HOSTS):
+            if "blog.naver.com" in low:
+                continue
+            return u
+    return ""
+
+
+def normalize_img(url):
+    if not url:
+        return ""
+    url = url.split("?")[0]
+    url = url.replace("https://blogthumb.pstatic.net/", "https://postfiles.pstatic.net/")
+    url = url.replace("https://blogfiles.pstatic.net/", "https://postfiles.pstatic.net/")
+    url = url.replace("https://mblogthumb-phinf.pstatic.net/", "https://postfiles.pstatic.net/")
+    return url + "?type=w3840"
+
+
+def thumb_fallback(url):
+    if not url:
+        return ""
+    path = url.split("?")[0]
+    path = path.replace("https://postfiles.pstatic.net/", "https://blogthumb.pstatic.net/")
+    return path + "?type=w2"
+
+
+def img_key(url):
+    return url.split("pstatic.net/", 1)[-1].split("?")[0]
+
+
+def choose_image(post, images):
+    """대표 이미지: RSS 썸네일(사이트 기존 규칙)을 쓰고, 없을 때만 본문 사진."""
+    rss_url = post.get("img") or ""
+    if rss_url:
+        return normalize_img(rss_url)
+    for im in images:
+        src = im["src"]
+        if "blogfiles.pstatic.net" in src and im["w"] >= 600:
+            return normalize_img(src)
+    for im in images:
+        if "blogfiles.pstatic.net" in src and im["w"] >= 400:
+            return normalize_img(src)
+    if images:
+        return normalize_img(images[0]["src"])
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# ds(요약 본문) 생성
+# ---------------------------------------------------------------------------
+
+LEAD_MAX = 220
+PARA_MAX = 600
+LI_MAX = 72
+
+
+def split_sentences(text):
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def split_inline_bullets(p):
+    """한 문단에 '- 항목 - 항목' 식으로 붙은 목록을 본문/항목으로 나눈다."""
+    if p.count(" - ") < 3:
+        return p, []
+    parts = re.split(r"\s+-\s+", p)
+    head = parts[0].strip()
+    items = []
+    for seg in parts[1:]:
+        seg = seg.strip()
+        if not seg:
+            continue
+        seg = re.sub(r"^(좋았던 점|아쉬웠던 점|장점|단점)\s*", "", seg).strip()
+        seg = re.split(r"\s*(?:좋았던 점|아쉬웠던 점)\s*", seg)[0].strip()
+        if seg:
+            items.append(seg)
+    return head, items[:10]
+
+
+def build_ds(blocks, meta):
+    paras = [b for b in blocks]
+    if not paras:
+        return ""
+
+    lead_block = None
+    for b in paras:
+        if b["type"] == "para" and len(b["text"]) >= 20:
+            lead_block = b
+            break
+    if lead_block is None:
+        return ""
+
+    lead_sents = split_sentences(lead_block["text"])
+    lead = lead_sents[0] if lead_sents else lead_block["text"]
+    if len(lead) > LEAD_MAX:
+        lead = lead[:LEAD_MAX].rstrip() + "…"
+
+    sections = []
+    cur_head = None
+    cur_paras = []
+    skip_section = False
+    used_lead = False
+    total = 0
+
+    def flush():
+        nonlocal cur_head, cur_paras
+        if cur_head and cur_paras:
+            sections.append((cur_head, cur_paras[:]))
+        cur_head, cur_paras = None, []
+
+    for b in paras:
+        if b is lead_block:
+            used_lead = True
+            continue
+        if b["type"] == "heading":
+            flush()
+            head = re.sub(r"^\d+[.)]\s*", "", b["text"]).strip()
+            head = re.sub(r"[·•]+\s*$", "", head)
+            if len(head) < 2:
+                head = None
+                continue
+            if len(head) > 28 or re.search(r"(!!|쿠폰|할인|잠깐|이벤트)", head):
+                skip_section = True
+                cur_head = None
+                continue
+            if "추천" in head and ("분" in head or "까" in head or "?" in b["text"]):
+                head = "이런 분께 추천해요"
+            skip_section = False
+            cur_head = head
+        else:
+            if skip_section:
+                continue
+            p = b["text"]
+            if len(p) < 15:
+                continue
+            if cur_head is None:
+                # 소제목 없이 이어지는 문단은 도입부에 붙인다
+                if len(sections) == 0 and len(lead) < LEAD_MAX:
+                    extra = split_sentences(p)[0]
+                    lead = (lead + " " + extra).strip()
+                    if len(lead) > LEAD_MAX:
+                        lead = lead[:LEAD_MAX].rstrip() + "…"
+                    continue
+                cur_head = "여행 안내"
+            if len(p) > PARA_MAX:
+                p = p[:PARA_MAX].rstrip() + "…"
+            head, items = split_inline_bullets(p)
+            if head:
+                cur_paras.append(head)
+            for item in items:
+                cur_paras.append("✓ " + item)
+            total += len(p)
+    flush()
+
+    # 너무 길면 앞쪽 섹션만 남긴다
+    trimmed = []
+    acc = len(lead)
+    for head, ps in sections:
+        block_len = len(head) + sum(len(p) for p in ps)
+        if acc + block_len > 2600 and trimmed:
+            break
+        trimmed.append((head, ps))
+        acc += block_len
+
+    parts = ["상품 소개\n" + lead]
+    for head, ps in trimmed:
+        if head == "이런 분께 추천해요":
+            joined = " ".join(ps)
+            sents = split_sentences(joined)
+            pick = [s for s in sents if any(k in s for k in REC_FALLBACK_KEYS)]
+            rec = pick[0] if pick else (sents[0] if sents else joined)
+            if len(rec) > 90:
+                rec = rec[:86].rstrip() + "…"
+            parts.append(head + "\n" + rec)
+        else:
+            parts.append(head + "\n" + "\n".join(ps))
+    return "\n\n".join(parts)
+
+
+REC_FALLBACK_KEYS = ("추천", "좋을", "어울", "적합", "잘 맞")
+
+
+def ensure_recommendation(ds, blocks):
+    if "이런 분께 추천해요" in ds:
+        return ds
+    cand = None
+    for b in blocks:
+        if b["type"] != "para":
+            continue
+        if any(k in b["text"] for k in REC_FALLBACK_KEYS):
+            cand = b["text"]
+    if not cand:
+        return ds
+    sents = [s for s in split_sentences(cand) if any(k in s for k in REC_FALLBACK_KEYS)]
+    if not sents:
+        return ds
+    rec = sents[0]
+    if len(rec) > 90:
+        rec = rec[:86].rstrip() + "…"
+    return ds.rstrip() + "\n\n" + "이런 분께 추천해요\n" + rec
+
+
+# ---------------------------------------------------------------------------
+# 페이지 렌더링
+# ---------------------------------------------------------------------------
+
+PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Malgun Gothic',sans-serif;background:#f7f8fa;color:#1f2733}"
+            ".top{max-width:820px;margin:0 auto;padding:16px 18px 0}.top a{color:#0e7c86;text-decoration:none;font-weight:700;font-size:15px}"
+            "main{max-width:820px;margin:0 auto;padding:14px 18px 60px}.hero{position:relative;border-radius:14px;overflow:hidden;background:linear-gradient(120deg,#5b8dd9,#7cc7b8);min-height:220px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:17px;text-align:center}"
+            ".hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.hero span{padding:20px}"
+            "h1{font-size:24px;line-height:1.4;margin:16px 0 6px}.meta{color:#888;font-size:14px}"
+            ".kw{margin:12px 0}.kw span{display:inline-block;background:#eef4ff;color:#2456c4;border-radius:999px;padding:4px 11px;font-size:13px;margin:0 5px 5px 0}"
+            ".desc{font-size:16.5px;line-height:1.75;color:#222}.desc h2{font-size:18px;margin:20px 0 8px}.desc p{margin:0 0 12px}"
+            ".keyinfo{background:#f0f7f7;border-radius:12px;padding:14px 16px;margin:20px 0}.keyinfo h2{font-size:17px;margin:0 0 8px}.keyinfo p{margin:0 0 6px;font-size:15px;line-height:1.6;color:#33404f}"
+            ".btns{display:flex;gap:10px;margin-top:22px}.btns a{flex:1;text-align:center;padding:14px;border-radius:10px;font-weight:700;text-decoration:none;font-size:16px}"
+            ".buy{background:#e8342e;color:#fff}.rev{background:#03c75a;color:#fff}"
+            "footer{text-align:center;color:#9aa7b5;font-size:12px;padding:24px}"
+            ".back2{display:block;text-align:center;margin-top:26px;color:#0e7c86;font-weight:700;text-decoration:none}"
+            ".summary{background:#fff;border:1px solid #e3e8ee;border-radius:12px;padding:14px 16px 14px 19px;margin:20px 0;box-shadow:inset 4px 0 0 #0e7c86}.summary h2{font-size:17px;margin:0 0 8px}"
+            ".summary ul{margin:0;padding-left:18px}.summary li{margin:0 0 6px;font-size:15px;line-height:1.6;color:#33404f}.summary li b{color:#0e7c86}"
+            ".no-badge{display:inline-block;background:#0e7c86;color:#fff;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:800;margin-right:8px;vertical-align:3px}"
+            ".desc h3{font-size:17px;margin:24px 0 10px;padding-left:11px;border-left:4px solid #0e7c86;line-height:1.45;color:#173a5e}"
+            ".desc ul.chk{margin:0 0 14px;padding:0;list-style:none}.desc ul.chk li{position:relative;padding-left:24px;margin:0 0 9px}"
+            ".desc ul.chk li:before{content:\"\\2713\";position:absolute;left:0;top:0;color:#0e7c86;font-weight:800}"
+            ".summary h2{font-size:17px;margin:0 0 10px}.summary dl{display:grid;grid-template-columns:74px 1fr;gap:9px 14px;margin:0}"
+            ".summary dt{color:#0e7c86;font-weight:800;font-size:14px;line-height:1.55}.summary dd{margin:0;font-size:15px;line-height:1.6;color:#33404f}"
+            ".hero-t{padding:22px;text-shadow:0 1px 8px rgba(0,0,0,.35)}"
+            ".desc .tee-cta{margin:6px 0 0;font-size:15.5px;line-height:1.7;color:#33404f}"
+            ".desc .tee-cta a{color:#02a05a;font-weight:800;text-decoration:none}")
+
+
+def esc(text):
+    return html_mod.escape(str(text), quote=True)
+
+
+def truncate(text, limit):
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "…"
+
+
+def render_desc(ds, entry):
+    blocks = [b for b in ds.split("\n\n") if b.strip()]
+    out = ['<h2>상세 안내</h2>']
+    first_para = True
+    for block in blocks:
+        lines = [ln.strip() for ln in block.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        header = lines[0] if len(lines) > 1 else None
+        body = lines[1:] if header else lines
+        if header:
+            if header == "상품 소개":
+                pass  # 반복되는 섹션 제목은 숨긴다
+            elif header == "이런 분께 추천해요":
+                out.append("<h3>이런 분께 추천해요</h3>")
+            else:
+                out.append("<h3>" + esc(header) + "</h3>")
+        bullets = []
+        for line in body:
+            if line.startswith("✓"):
+                bullets.append(truncate(line.lstrip("✓ ").strip(), LI_MAX))
+                continue
+            if bullets:
+                out.append('<ul class="chk">' + "".join(
+                    "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
+                bullets = []
+            text = line
+            if header == "이런 분께 추천해요":
+                text = truncate(text, 90)
+            elif first_para:
+                text = truncate(text, LEAD_MAX)
+                first_para = False
+            else:
+                text = truncate(text, PARA_MAX)
+            out.append("<p>" + esc(text) + "</p>")
+        if bullets:
+            out.append('<ul class="chk">' + "".join(
+                "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
+    out.append('<p class="tee-cta">더 많은 실제 사진과 솔직한 이용 후기는 아래 '
+               f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'
+               "[후기 보러 가기]</a>에서 확인해 보세요.</p>")
+    return "".join(out)
+
+
+def render_page(entry, date_str):
+    t = entry["t"]
+    first_line = entry["ds"].split("\n")[1].strip() if "\n" in entry["ds"] else t
+    desc = truncate(first_line, 150)
+    url = f"{SITE}/p/{entry['slug']}.html"
+    img = entry["img"]
+    place = f"{entry['c']} · {entry['ci']}"
+    kw = entry["kw"]
+
+    ld = [
+        {"@context": "https://schema.org", "@type": "Article",
+         "headline": t, "description": desc,
+         "author": {"@type": "Organization", "name": BRAND, "url": SITE + "/"},
+         "publisher": {"@type": "Organization", "name": BRAND, "url": SITE + "/"},
+         "datePublished": date_str, "dateModified": date_str,
+         "mainEntityOfPage": {"@type": "WebPage", "@id": url},
+         "image": img},
+        {"@context": "https://schema.org", "@type": "BreadcrumbList",
+         "itemListElement": [
+             {"@type": "ListItem", "position": 1, "name": BRAND,
+              "item": SITE + "/"},
+             {"@type": "ListItem", "position": 2, "name": place,
+              "item": SITE + "/"},
+             {"@type": "ListItem", "position": 3, "name": t, "item": url}]},
+    ]
+
+    hero_img = ""
+    if img:
+        hero_img = (f'<img src="{esc(img)}" data-fb="{esc(thumb_fallback(img))}" '
+                    f'alt="{esc(t)}" loading="eager" decoding="async" '
+                    'referrerpolicy="no-referrer" onerror="this.dataset.fb?'
+                    '(this.src=this.dataset.fb,delete this.dataset.fb):this.remove()">')
+    else:
+        hero_img = f'<span class="hero-t">{esc(place)}</span>'
+
+    btns = []
+    if entry["aff"]:
+        btns.append(f'<a class="buy" target="_blank" rel="sponsored nofollow noopener" '
+                    f'href="{esc(entry["aff"])}">예약하기</a>')
+    btns.append(f'<a class="rev" target="_blank" rel="noopener" '
+                f'href="{esc(entry["url"])}">후기 보러 가기</a>')
+    btns_html = '<div class="btns">' + "".join(btns) + "</div>"
+
+    kw_html = "".join(f"<span>#{esc(k)}</span>" for k in kw)
+    kw_summary = " · ".join(kw[:3])
+
+    return (
+        '<!DOCTYPE html><html lang="ko" data-ui="v1"><head><meta charset="utf-8">'
+        '<meta name="referrer" content="no-referrer">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{esc(t)} | {BRAND}</title>"
+        f'<meta name="description" content="{esc(desc)}">'
+        f'<link rel="canonical" href="{url}">'
+        '<meta property="og:type" content="article">'
+        f'<meta property="og:title" content="{esc(t)}">'
+        f'<meta property="og:description" content="{esc(desc)}">'
+        f'<meta property="og:image" content="{esc(img)}">'
+        f'<meta property="og:url" content="{url}">'
+        '<script type="application/ld+json">'
+        + json.dumps(ld, ensure_ascii=False, separators=(",", ":"))
+        + "</script>"
+        + "<style>" + PAGE_CSS + "</style>"
+        f'<meta name="google-adsense-account" content="{ADSENSE}">'
+        '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?'
+        f'client={ADSENSE}" crossorigin="anonymous"></script></head>'
+        '<body><div class="top"><a href="/">← 인포투데이 트래블 목록으로</a></div>'
+        '<main><div class="hero">'
+        f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
+        f"<h1>{esc(t)}</h1>"
+        f'<div class="meta">{esc(place)} · {esc(entry["ty"])}</div>'
+        f'<div class="kw">{kw_html}</div>'
+        + btns_html
+        + '<div class="summary"><h2>한눈에 보는 핵심 정보</h2><dl>'
+        f"<dt>위치</dt><dd>{esc(place)}</dd>"
+        f"<dt>분류</dt><dd>{esc(entry['ty'])}</dd>"
+        f"<dt>키워드</dt><dd>{esc(kw_summary)}</dd></dl></div>"
+        '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
+        + btns_html
+        + '<a class="back2" href="/">← 목록으로 돌아가기</a></main>'
+        f"<footer>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지예요</footer>"
+        "</body></html>"
+    )
+
+
+# ---------------------------------------------------------------------------
+# data.json / sitemap.xml
+# ---------------------------------------------------------------------------
+
+
+def load_data():
+    with open(DATA_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def prepend_data(new_entries):
+    """기존 data.json 텍스트는 그대로 두고, 새 항목만 배열 맨 앞에 끼워 넣는다."""
+    raw = DATA_PATH.read_text(encoding="utf-8")
+    body = raw.strip()
+    if not (body.startswith("[") and body.endswith("]")):
+        raise RuntimeError("data.json 형식이 예상과 다릅니다")
+    inner = body[1:-1].strip()
+    new_text = ",".join(
+        json.dumps({k: e[k] for k in KEY_ORDER if k in e}, ensure_ascii=False,
+                   separators=(",", ":")) for e in new_entries)
+    out = "[" + new_text + ("," + inner if inner else "") + "]"
+    parsed = json.loads(out)
+    DATA_PATH.write_text(out, encoding="utf-8")
+    return len(parsed)
+
+
+def sitemap_insert(sitemap_text, slugs, lastmod):
+    existing = set(re.findall(r"<loc>\s*([^<]+?)\s*</loc>", sitemap_text))
+    blocks = []
+    for slug in slugs:
+        loc = f"{SITE}/p/{slug}.html"
+        if loc in existing:
+            continue
+        blocks.append(f"  <url>\n    <loc>{loc}</loc>\n"
+                      f"    <lastmod>{lastmod}</lastmod>\n  </url>\n")
+    if not blocks:
+        return sitemap_text, 0
+    marker = re.search(r"(<loc>https://trip\.infotoday\.kr/</loc>\s*"
+                       r"<lastmod>[^<]*</lastmod>\s*</url>\n)", sitemap_text)
+    if marker:
+        pos = marker.end()
+        return sitemap_text[:pos] + "".join(blocks) + sitemap_text[pos:], len(blocks)
+    return sitemap_text.replace("</urlset>", "".join(blocks) + "</urlset>"), len(blocks)
+
+
+# ---------------------------------------------------------------------------
+# 메인
+# ---------------------------------------------------------------------------
+
+
+def build_entry(post):
+    """RSS 항목 → site 항목 (본문 크롤링 포함)"""
+    n = post["n"]
+    try:
+        raw = decode(http_get(f"https://m.blog.naver.com/{BLOG_ID}/{n}"))
+        parsed = parse_post_html(raw)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ! 본문 수집 실패 {n}: {exc}")
+        return None
+
+    blocks = parsed["blocks"]
+    if not blocks:
+        print(f"  ! 본문 비어 있음 {n}")
+        return None
+
+    title = post["title"]
+    # 블로그 글 제목이 비어 있으면 본문 첫 문단 사용
+    if not title.strip():
+        title = blocks[0]["text"][:80]
+
+    body_head = " ".join(b["text"] for b in blocks[:6])[:1500]
+    tags = post.get("tags") or []
+
+    if not is_travel(title, tags, body_head):
+        return {"skip": "not_travel", "title": title, "n": n}
+
+    meta = infer_meta(title, tags, body_head)
+    ty = infer_type(title, tags, body_head)
+    kw = infer_keywords(title, tags)
+
+    ds = build_ds(blocks, meta)
+    if len(ds) < 150:
+        return {"skip": "too_short", "title": title, "n": n}
+    ds = ensure_recommendation(ds, blocks)
+
+    img = choose_image(post, parsed["images"])
+
+    aff = pick_affiliate(parsed["links"])
+
+    published = post.get("published")
+    date_str = published.strftime("%Y-%m-%d") if published else datetime.now(KST).strftime("%Y-%m-%d")
+
+    entry = {
+        "t": title.strip(),
+        "s": meta["s"],
+        "c": meta["c"],
+        "rg": meta["rg"],
+        "ci": meta["ci"],
+        "ty": ty,
+        "aff": aff,
+        "img": img,
+        "url": post["url"],
+        "n": n,
+        "gm": 0,
+        "vt": "",
+        "ds": ds,
+        "kw": kw,
+        "slug": str(n),
+        "_date": date_str,
+    }
+    return entry
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="파일을 쓰지 않음")
+    ap.add_argument("--check", action="store_true", help="정합성 검사만")
+    ap.add_argument("--limit", type=int, default=20)
+    ap.add_argument("--pages", type=int, default=3,
+                    help="RSS 누락 시 보조 목록 페이지 수")
+    args = ap.parse_args()
+
+    data = load_data()
+    known_n = {e.get("n") for e in data if e.get("n")}
+    known_url = {e.get("url", "").split("?")[0] for e in data if e.get("url")}
+    print(f"현재 글 {len(data)}건")
+
+    if args.check:
+        slugs = {e["slug"] for e in data}
+        missing = [s for s in slugs if not (P_DIR / f"{s}.html").exists()]
+        sm = SITEMAP_PATH.read_text(encoding="utf-8")
+        locs = set(re.findall(r"<loc>\s*([^<]+?)\s*</loc>", sm))
+        no_sitemap = [s for s in slugs if f"{SITE}/p/{s}.html" not in locs]
+        print(f"data {len(data)}건 / slug {len(slugs)} / 페이지 누락 {len(missing)} / "
+              f"사이트맵 누락 {len(no_sitemap)}")
+        for s in missing[:10]:
+            print("  페이지 없음:", s)
+        for s in no_sitemap[:10]:
+            print("  사이트맵 없음:", s)
+        return 0 if not missing and not no_sitemap else 1
+
+    # 1) 새 글 목록
+    posts = []
+    try:
+        rss_text = decode(http_get(RSS_URL, timeout=40))
+        posts = parse_rss(rss_text)
+        print(f"RSS 글 {len(posts)}건")
+    except Exception as exc:  # noqa: BLE001
+        print(f"! RSS 실패: {exc}")
+
+    if len(posts) < 5:
+        try:
+            extra = fetch_title_list(args.pages)
+            print(f"보조 목록 {len(extra)}건")
+            seen = {p["n"] for p in posts}
+            posts += [p for p in extra if p["n"] not in seen]
+        except Exception as exc:  # noqa: BLE001
+            print(f"! 보조 목록 실패: {exc}")
+
+    if not posts:
+        print("새 글 목록을 가져오지 못했습니다.")
+        return 1
+
+    new_posts = [p for p in posts
+                 if p["n"] not in known_n and p["url"].split("?")[0] not in known_url]
+    new_posts.sort(key=lambda p: p["n"], reverse=True)
+    print(f"미반영 글 {len(new_posts)}건: "
+          + ", ".join(str(p['n']) for p in new_posts[:10]))
+
+    if not new_posts:
+        print("추가할 글이 없습니다. (변경 없음)")
+        return 0
+
+    added = []
+    skipped = []
+    for post in new_posts:
+        if len(added) >= args.limit:
+            break
+        print(f"- 확인 {post['n']} {post['title'][:50]}")
+        entry = build_entry(post)
+        if entry is None:
+            skipped.append((post["n"], "fetch_failed"))
+            continue
+        if "skip" in entry:
+            print(f"  · 제외({entry['skip']}): {entry['title'][:40]}")
+            skipped.append((post["n"], entry["skip"]))
+            continue
+        added.append(entry)
+        print(f"  + 반영: {entry['t'][:44]} [{entry['s']}/{entry['c']}/"
+              f"{entry['rg']}/{entry['ci']}] {entry['ty']}")
+
+    if not added:
+        print("여행 글이 없습니다. (변경 없음)")
+        return 0
+
+    # 2) 파일 반영
+    new_entries = [{k: v for k, v in e.items() if not k.startswith("_")}
+                   for e in added]
+    merged = new_entries + data
+    sitemap_text = SITEMAP_PATH.read_text(encoding="utf-8")
+    today = datetime.now(KST).strftime("%Y-%m-%d")
+    sitemap_new, sitemap_count = sitemap_insert(
+        sitemap_text, [e["slug"] for e in added], today)
+
+    if args.dry_run:
+        print(f"[dry-run] data.json {len(data)} → {len(merged)}건, "
+              f"페이지 {len(added)}건, 사이트맵 {sitemap_count}건")
+        for e in added:
+            page = render_page(e, e["_date"])
+            print(f"  페이지 미리보기 {e['slug']}.html ({len(page)}자)")
+        return 0
+
+    # 페이지 생성 (기존 파일은 절대 덮어쓰지 않는다)
+    created = []
+    for e in added:
+        path = P_DIR / f"{e['slug']}.html"
+        if path.exists():
+            print(f"  ! 이미 존재하는 페이지 건너뜀: {path.name}")
+            continue
+        path.write_text(render_page(e, e["_date"]), encoding="utf-8")
+        created.append(path.name)
+
+    dump_n = prepend_data(new_entries)
+    if sitemap_count:
+        SITEMAP_PATH.write_text(sitemap_new, encoding="utf-8")
+    if dump_n != len(data) + len(new_entries):
+        print(f"! data.json 건수 불일치: {dump_n} (예상 {len(data) + len(new_entries)})")
+
+    print(f"완료: 글 {dump_n}건( +{len(new_entries)} ), "
+          f"페이지 {len(created)}건, 사이트맵 {sitemap_count}건")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
