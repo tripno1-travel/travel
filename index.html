@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="tripno1-travel - 국내·해외 지역별 숙소와 투어·티켓 후기 모음. 일본 태국 아시아 유럽 숙소 예약과 투어 정보를 한 번에 찾으세요."><meta property="og:title" content="국내외 인기 여행지 — 숙소·투어 특가 한눈에"><meta property="og:description" content="여기를 눌러 최저가와 예약 링크를 확인하세요."><link rel="canonical" href="https://tripno1-travel.github.io/travel/">
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="tripno1-travel - 국내·해외 지역별 숙소와 투어·티켓 후기 모음. 일본 태국 아시아 유럽 숙소 예약과 투어 정보를 한 번에 찾으세요."><meta property="og:title" content="국내외 인기 여행지 — 숙소·투어 특가 한눈에"><meta property="og:description" content="여기를 눌러 최저가와 예약 링크를 확인하세요."><link rel="canonical" href="https://trip.infotoday.kr/"><meta property="og:url" content="https://trip.infotoday.kr/">
 <title>tripno1-travel - 지역별 숙소·투어 찾기</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Malgun Gothic',sans-serif;background:#f7f8fa;color:#1f2733}
@@ -43,7 +43,7 @@ let cur=[],shown=24,sublist=[],subkey='';
 let full=false;
 function imgErr(el){var r=el.getBoundingClientRect();var d=document.createElement('div');d.style.width=r.width?r.width+'px':'100%';d.style.height=r.height?r.height+'px':'150px';d.style.background='linear-gradient(120deg,#5b8dd9,#7cc7b8)';d.style.display='flex';d.style.alignItems='center';d.style.justifyContent='center';d.style.color='#fff';d.style.fontWeight='700';d.style.fontSize='15px';d.style.textAlign='center';d.style.padding='8px';d.style.boxSizing='border-box';d.textContent=el.getAttribute('data-ph')||'';el.replaceWith(d)}
 
-function card(d){var u='/travel/p/'+d.slug+'.html';return '<div class="card" onclick="cardClick(event,\''+d.slug+'\')">'+(d.img?'<a href="'+u+'"><img src="'+d.img+'" loading="lazy" alt="" data-ph="'+d.ci+' · '+d.c+'" onerror="imgErr(this)"></a>':'<a href="'+u+'"><div class="ph">'+d.ci+' · '+d.c+'</div></a>')+'<div class="bd"><div class="tags"><span>'+d.c+'</span><span>'+d.ci+'</span><span>'+d.ty+'</span></div><a href="'+u+'" class="tilink"><div class="ti">'+d.t+'</div></a><div class="btns">'+(d.aff?'<a class="buy" target="_blank" rel="sponsored noopener" href="'+d.aff+'">예약하기</a>':'')+(d.url?'<a class="rev" target="_blank" rel="noopener" href="'+d.url+'">후기 보러 가기</a>':'')+'</div></div></div>'}
+function card(d){var u='/p/'+d.slug+'.html';return '<div class="card" onclick="cardClick(event,\''+d.slug+'\')">'+(d.img?'<a href="'+u+'"><img src="'+d.img+'" loading="lazy" alt="" data-ph="'+d.ci+' · '+d.c+'" onerror="imgErr(this)"></a>':'<a href="'+u+'"><div class="ph">'+d.ci+' · '+d.c+'</div></a>')+'<div class="bd"><div class="tags"><span>'+d.c+'</span><span>'+d.ci+'</span><span>'+d.ty+'</span></div><a href="'+u+'" class="tilink"><div class="ti">'+d.t+'</div></a><div class="btns">'+(d.aff?'<a class="buy" target="_blank" rel="sponsored noopener" href="'+d.aff+'">예약하기</a>':'')+(d.url?'<a class="rev" target="_blank" rel="noopener" href="'+d.url+'">후기 보러 가기</a>':'')+'</div></div></div>'}
 function grp(items,key){const m=new Map();items.forEach(d=>{const k=d[key];if(!k||k=='기타'||k=='전체')return;if(!m.has(k))m.set(k,{n:0,img:''});const g=m.get(k);g.n++;if(!g.img&&d.img)g.img=d.img});return [...m.entries()].sort((a,b)=>b[1].n-a[1].n)}
 function dcard(k,g,fn){return '<div class="dcard" onclick="'+fn+'(\''+k+'\')">'+(g.img?'<img src="'+g.img+'" loading="lazy" alt="" data-ph="'+k+'" onerror="imgErr(this)">':'')+'<div class="lb">'+k+'<small>'+g.n+'개 글</small></div></div>'}
 function show(id){['home','listview'].forEach(x=>document.getElementById(x).classList.toggle('hide',x!=id));window.scrollTo(0,0)}
@@ -103,7 +103,7 @@ renderHome();
 var dataReady=fetch('data.json').then(function(r){if(!r.ok)throw new Error('data '+r.status);return r.json()}).then(function(fd){D=fd;full=true;renderHome()}).catch(function(){});
 </script>
 <script>
-window.addEventListener('DOMContentLoaded',function(){var h=location.hash;if(h.indexOf('#d')===0){var n=h.slice(2);if(/^\d+$/.test(n)){location.replace('/travel/p/'+n+'.html')}}});
-function cardClick(e,slug){if(e.target.closest('a'))return;location.href='/travel/p/'+slug+'.html'}
+window.addEventListener('DOMContentLoaded',function(){var h=location.hash;if(h.indexOf('#d')===0){var n=h.slice(2);if(/^\d+$/.test(n)){location.replace('/p/'+n+'.html')}}});
+function cardClick(e,slug){if(e.target.closest('a'))return;location.href='/p/'+slug+'.html'}
 </script>
 </body></html>
