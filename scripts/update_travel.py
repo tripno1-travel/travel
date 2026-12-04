@@ -699,7 +699,14 @@ def build_ds(blocks, meta):
         return ""
 
     lead_sents = split_sentences(lead_block["text"])
-    lead = lead_sents[0] if lead_sents else lead_block["text"]
+    lead = ""
+    for sent in lead_sents[:2]:
+        cand = (lead + " " + sent).strip()
+        if lead and len(cand) > LEAD_MAX:
+            break
+        lead = cand
+    if not lead:
+        lead = lead_block["text"]
     if len(lead) > LEAD_MAX:
         lead = lead[:LEAD_MAX].rstrip() + "…"
 
@@ -877,7 +884,8 @@ def render_desc(ds, entry):
             if header == "이런 분께 추천해요":
                 text = truncate(text, 90)
             elif first_para:
-                text = truncate(text, LEAD_MAX)
+                sents = split_sentences(text)
+                text = truncate(sents[0] if sents else text, 200)
                 first_para = False
             else:
                 text = truncate(text, PARA_MAX)
