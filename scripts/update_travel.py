@@ -36,6 +36,14 @@ BLOG_ID = "rkwhr83"
 SITE = "https://trip.infotoday.kr"
 BRAND = "인포투데이 트래블"
 ADSENSE = "ca-pub-7295173736023787"
+GA4_ID = "G-MGH673Q42K"  # Google Analytics 4 측정 ID (trip.infotoday.kr)
+GA4_HEAD = (
+    f'<script async src="https://www.googletagmanager.com/gtag/js?id={GA4_ID}"></script>'
+    "<script>window.dataLayer=window.dataLayer||[];"
+    "function gtag(){dataLayer.push(arguments);}"
+    "gtag('js',new Date());"
+    f"gtag('config','{GA4_ID}');</script>"
+)
 RSS_URL = f"https://rss.blog.naver.com/{BLOG_ID}.xml"
 
 # --- 사이드바(메인·상세 공통) ---
@@ -1109,6 +1117,7 @@ def render_page(entry, date_str):
         '<!DOCTYPE html><html lang="ko" data-ui="v1"><head><meta charset="utf-8">'
         '<meta name="referrer" content="no-referrer">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        + GA4_HEAD +
         f"<title>{esc(t)} | {BRAND}</title>"
         f'<meta name="description" content="{esc(desc)}">'
         f'<link rel="canonical" href="{url}">'
