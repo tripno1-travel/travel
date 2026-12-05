@@ -653,6 +653,9 @@ def normalize_img(url):
     url = url.replace("https://blogthumb.pstatic.net/", "https://postfiles.pstatic.net/")
     url = url.replace("https://blogfiles.pstatic.net/", "https://postfiles.pstatic.net/")
     url = url.replace("https://mblogthumb-phinf.pstatic.net/", "https://postfiles.pstatic.net/")
+    if url.endswith("/thumb.jpg"):
+        # 본문 썸네일 경로는 원본 파일명(image.png)으로 바꿔야 404 없이 열린다
+        url = url[: -len("/thumb.jpg")] + "/image.png"
     return url + "?type=w3840"
 
 
