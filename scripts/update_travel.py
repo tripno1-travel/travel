@@ -53,6 +53,18 @@ AFF_BANNERS = [
      "https://www.agoda.com/ko-kr/deals?cid=1935156", "#6b46e5"),
 ]
 HERO_FALLBACK = "/images/hero.jpg"
+
+# 대표 이미지에서 걸러야 하는 것들 (제목 카드·안내 배너·제휴 카드)
+# 1) 1번째 이미지는 글 제목을 얹은 카드인 경우가 거의 전부 → 후보에서 제외
+# 2) 이미지 바로 앞 문단이 안내 문구면 배너 → 제외
+NOTICE_PATTERNS = (
+    "자세한 정보는", "자세한 내용은", "아래의 링크", "아래 링크", "링크를 확인",
+    "확인해주세요", "확인해 주세요", "포스텔", "쿠폰 받으러", "최저가로",
+    "지금 바로 확인", "예약하러 가기", "할인 쿠폰",
+)
+# 여러 글에서 반복되는 안내·제휴 카드의 실제 원본 크기
+BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668)}
+
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
       "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
       "Mobile/15E148 Safari/604.1")
@@ -564,6 +576,7 @@ def parse_post_html(raw_html):
     blocks = []
     images = []
     links = []
+    last_text = ""
 
     for part in parts[1:]:
         m = re.match(r'<div class="se-component ([^"]*)"', part)
@@ -578,10 +591,12 @@ def parse_post_html(raw_html):
         if "se-image" in first:
             sm = re.search(r'"src"\s*:\s*"([^"]+)"', part, re.S)
             wm = re.search(r'"originalWidth"\s*:\s*"(\d+)"', part)
+            hm = re.search(r'"originalHeight"\s*:\s*"(\d+)"', part)
             if sm:
                 src = html_mod.unescape(sm.group(1))
                 w = int(wm.group(1)) if wm else 0
-                images.append({"src": src, "w": w})
+                h = int(hm.group(1)) if hm else 0
+                images.append({"src": src, "w": w, "h": h, "prev": last_text})
             continue
 
         if first in ("se-oglink", "se-video", "se-map", "se-table",
@@ -601,6 +616,7 @@ def parse_post_html(raw_html):
                 raw_line = clean_line(raw_line)
                 if raw_line:
                     pieces.append(raw_line)
+            last_text = (" ".join(pieces))[:160]
             line = clean_line(" ".join(pieces))
             if not line:
                 continue
@@ -653,20 +669,63 @@ def img_key(url):
 
 
 def choose_image(post, images):
-    """대표 이미지: RSS 썸네일(사이트 기존 규칙)을 쓰고, 없을 때만 본문 사진."""
-    rss_url = post.get("img") or ""
-    if rss_url:
-        return normalize_img(rss_url)
+    """대표 이미지: 본문 2~5번째 중 글씨 없는 실사 사진을 고른다.
+
+    글 제목을 얹은 1번째 카드와 '자세한 정보는 아래 링크' 안내 배너는 대표로 쓰지 않는다.
+    크기·비율로 고르고, 안내 문구가 앞에 붙은 이미지와 반복 배너 크기는 건너뛴다.
+    (예전에는 RSS 썸네일=제목 카드를 그대로 대표로 썼기 때문에 메인 카드에 글씨가 보였다.)
+    """
+    def usable(im, idx):
+        w, h = im.get("w") or 0, im.get("h") or 0
+        if w < 500:
+            return False
+        if idx == 0:  # 1번째 = 제목 카드
+            return False
+        if (w, h) in BANNER_SIZES:
+            return False
+        prev = (im.get("prev") or "")
+        if any(p in prev for p in NOTICE_PATTERNS):
+            return False
+        return True
+
+    best, best_score = None, -99
+    for idx, im in enumerate(images[:6]):
+        if not usable(im, idx):
+            continue
+        w, h = im["w"], im.get("h") or 0
+        ar = (w / h) if h else 1.0
+        score = 0.0
+        if w >= 1200:
+            score += 4
+        elif w >= 800:
+            score += 3
+        elif w >= 600:
+            score += 2
+        else:
+            score += 1
+        if 1.2 <= ar <= 2.0:
+            score += 3          # 카드에 잘 맞는 가로 사진
+        elif 0.8 <= ar < 1.2:
+            score += 1.5
+        elif ar > 2.4:
+            score -= 1          # 너무 긴 파노라마
+        score -= (idx - 1) * 0.5  # 가능하면 도입부 사진
+        if score > best_score:
+            best, best_score = im, score
+    if best:
+        return normalize_img(best["src"])
+
     for im in images:
         src = im["src"]
-        if "blogfiles.pstatic.net" in src and im["w"] >= 600:
+        if "blogfiles.pstatic.net" in src and (im.get("w") or 0) >= 600:
             return normalize_img(src)
     for im in images:
-        if "blogfiles.pstatic.net" in src and im["w"] >= 400:
+        src = im["src"]
+        if "blogfiles.pstatic.net" in src and (im.get("w") or 0) >= 400:
             return normalize_img(src)
     if images:
         return normalize_img(images[0]["src"])
-    return ""
+    return post.get("img") and normalize_img(post["img"]) or ""
 
 
 # ---------------------------------------------------------------------------
