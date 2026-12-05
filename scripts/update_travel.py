@@ -37,6 +37,22 @@ SITE = "https://trip.infotoday.kr"
 BRAND = "인포투데이 트래블"
 ADSENSE = "ca-pub-7295173736023787"
 RSS_URL = f"https://rss.blog.naver.com/{BLOG_ID}.xml"
+
+# --- 사이드바(메인·상세 공통) ---
+COUPON_URL = "https://coupon.infotoday.kr/"
+SIDEBAR_PICKS = [
+    ("해외 겨울 추천 TOP 3", ["224503061453", "224501748780", "224501849439"]),
+    ("국내 겨울 추천 TOP 3", ["224491204787", "224492239366", "224496857514"]),
+]
+AFF_BANNERS = [
+    ("여기어때", "여기", "더블쿠폰 핫세일 · 숙소 할인",
+     "https://yeogi.onelink.me/SECZ/0zsrrehe", "#ff2d78"),
+    ("마이리얼트립", "마리", "지금특가 · 투어·숙소 특가",
+     "https://myrealt.rip/1BYn23f", "#2f6bff"),
+    ("아고다", "아고", "겨울 숙소 특가",
+     "https://www.agoda.com/ko-kr/deals?cid=1935156", "#6b46e5"),
+]
+HERO_FALLBACK = "/images/hero.jpg"
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
       "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
       "Mobile/15E148 Safari/604.1")
@@ -820,8 +836,9 @@ def ensure_recommendation(ds, blocks):
 # ---------------------------------------------------------------------------
 
 PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Malgun Gothic',sans-serif;background:#f7f8fa;color:#1f2733}"
-            ".top{max-width:820px;margin:0 auto;padding:16px 18px 0}.top a{color:#0e7c86;text-decoration:none;font-weight:700;font-size:15px}"
-            "main{max-width:820px;margin:0 auto;padding:14px 18px 60px}.hero{position:relative;border-radius:14px;overflow:hidden;background:linear-gradient(120deg,#5b8dd9,#7cc7b8);min-height:220px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:17px;text-align:center}"
+            ".top{max-width:1120px;margin:0 auto;padding:16px 16px 0}.top a{color:#0e7c86;text-decoration:none;font-weight:700;font-size:15px}"
+            ".layout{max-width:1120px;margin:0 auto;padding:14px 16px 60px;display:flex;gap:24px;align-items:flex-start}"
+            ".main{flex:1;min-width:0}.hero{position:relative;border-radius:14px;overflow:hidden;background:linear-gradient(120deg,#5b8dd9,#7cc7b8);min-height:220px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:17px;text-align:center}"
             ".hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.hero span{padding:20px}"
             "h1{font-size:24px;line-height:1.4;margin:16px 0 6px}.meta{color:#888;font-size:14px}"
             ".kw{margin:12px 0}.kw span{display:inline-block;background:#eef4ff;color:#2456c4;border-radius:999px;padding:4px 11px;font-size:13px;margin:0 5px 5px 0}"
@@ -841,7 +858,30 @@ PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Ma
             ".summary dt{color:#0e7c86;font-weight:800;font-size:14px;line-height:1.55}.summary dd{margin:0;font-size:15px;line-height:1.6;color:#33404f}"
             ".hero-t{padding:22px;text-shadow:0 1px 8px rgba(0,0,0,.35)}"
             ".desc .tee-cta{margin:6px 0 0;font-size:15.5px;line-height:1.7;color:#33404f}"
-            ".desc .tee-cta a{color:#02a05a;font-weight:800;text-decoration:none}")
+            ".desc .tee-cta a{color:#02a05a;font-weight:800;text-decoration:none}"
+            ".side{width:300px;flex:0 0 300px;position:sticky;top:20px;align-self:flex-start;display:flex;flex-direction:column;gap:12px}"
+            ".banner{display:block;background:linear-gradient(135deg,#ff5a5f,#ff8a5c);color:#fff;border-radius:16px;padding:20px 18px;text-decoration:none;box-shadow:0 4px 16px rgba(255,90,95,.25)}"
+            ".banner .b-tag{display:inline-block;background:rgba(255,255,255,.22);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;margin-bottom:10px}"
+            ".banner .b-ti{display:block;font-size:19px;font-weight:800;line-height:1.35;letter-spacing:-.3px}"
+            ".banner .b-sub{display:block;font-size:13px;opacity:.94;margin-top:7px;line-height:1.5;word-break:keep-all}"
+            ".banner .b-cta{display:inline-block;margin-top:14px;background:#fff;color:#e8342e;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:800}"
+            ".sbx{background:#fff;border:1px solid #e3e9ef;border-radius:16px;padding:16px 16px 6px;box-shadow:0 1px 5px rgba(20,40,60,.06)}"
+            ".sbx h3{margin:0 0 6px;font-size:15px;font-weight:800;color:#1f2733;display:flex;align-items:center;gap:7px}"
+            ".sbx h3:before{content:\"\\2726\";color:#ff8a5c;font-size:14px}"
+            ".sbx ol{margin:0;padding:0;list-style:none;counter-reset:t3}.sbx li{counter-increment:t3}"
+            ".sbx li a{display:flex;gap:10px;align-items:center;position:relative;padding:10px 0;text-decoration:none;color:#33404f;font-size:13.5px;font-weight:600;line-height:1.45;border-top:1px solid #f0f3f7}"
+            ".sbx li a img{width:48px;height:48px;flex:0 0 48px;border-radius:12px;object-fit:cover;background:#e9eef3;display:block}"
+            ".sbx li:first-child a{border-top:0}"
+            ".sbx li a:before{content:counter(t3);position:absolute;left:0;top:7px;z-index:2;width:17px;height:17px;border-radius:50%;background:#0e7c86;color:#fff;border:1.5px solid #fff;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}"
+            ".sbx li a span{flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:keep-all}"
+            ".affbox{display:flex;flex-direction:column;gap:10px}"
+            ".affb{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e3e9ef;border-radius:14px;padding:11px 13px;text-decoration:none;box-shadow:0 1px 5px rgba(20,40,60,.06)}"
+            ".affb .lo{width:34px;height:34px;flex:0 0 34px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:12.5px;letter-spacing:-.5px}"
+            ".affb .tx{flex:1;min-width:0;line-height:1.3}"
+            ".affb b{display:block;font-size:14px;color:#1f2733;font-weight:800}"
+            ".affb small{display:block;margin-top:2px;font-size:12px;color:#7a8699}"
+            ".affb .go{font-size:12px;color:#0e7c86;font-weight:800;flex-shrink:0}"
+            "@media(max-width:860px){.layout{flex-direction:column;gap:0}.side{position:static;width:100%;flex:auto;margin-top:26px}.sbx li a img{width:56px;height:56px;flex:0 0 56px}.main{width:100%}}")
 
 
 def esc(text):
@@ -852,6 +892,54 @@ def truncate(text, limit):
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + "…"
+
+
+_SIDEBAR_CACHE = None
+
+
+def sidebar_html():
+    """메인·상세가 함께 쓰는 오른쪽 사이드바.
+    쿠폰 모음집 → 해외 TOP3 → 국내 TOP3 → 제휴 배너 3개 순서로 고정한다.
+    TOP3는 data.json에서 제목·이미지를 읽어 고정 HTML로 만든다(JS fetch 없이도 표시).
+    """
+    global _SIDEBAR_CACHE
+    if _SIDEBAR_CACHE is not None:
+        return _SIDEBAR_CACHE
+    by_slug = {str(e.get("slug")): e for e in load_data()}
+    parts = [
+        '<aside class="side">',
+        f'<a class="banner" href="{COUPON_URL}" target="_blank" rel="noopener">'
+        '<span class="b-tag">여행 할인 모음</span>'
+        '<span class="b-ti">쿠폰 모음집</span>'
+        '<span class="b-sub">아고다·클룩·트립닷컴·여기어때 할인 혜택</span>'
+        '<span class="b-cta">할인 쿠폰 받으러 가기 →</span></a>',
+    ]
+    for title, slugs in SIDEBAR_PICKS:
+        items = []
+        for slug in slugs:
+            e = by_slug.get(slug)
+            if not e:
+                continue
+            img = e.get("img", "")
+            im = ('<img src="' + esc(img) + '" alt="' + esc(e.get("ci", "")) +
+                  '" loading="lazy" referrerpolicy="no-referrer" '
+                  'onerror="this.remove()">') if img else ""
+            items.append('<li><a href="/p/' + slug + '.html">' + im +
+                         '<span>' + esc(e.get("t", "")) + '</span></a></li>')
+        parts.append('<div class="sbx"><h3>' + esc(title) + '</h3><ol>' +
+                     "".join(items) + '</ol></div>')
+    affs = []
+    for name, short, sub, url, color in AFF_BANNERS:
+        affs.append(
+            '<a class="affb" href="' + url + '" target="_blank" '
+            'rel="sponsored nofollow noopener">'
+            '<span class="lo" style="background:' + color + '">' + short +
+            '</span><span class="tx"><b>' + name + '</b><small>' + sub +
+            '</small></span><span class="go">바로가기 →</span></a>')
+    parts.append('<div class="affbox">' + "".join(affs) + '</div>')
+    parts.append('</aside>')
+    _SIDEBAR_CACHE = "".join(parts)
+    return _SIDEBAR_CACHE
 
 
 def render_desc(ds, entry):
@@ -874,7 +962,9 @@ def render_desc(ds, entry):
         bullets = []
         for line in body:
             if line.startswith("✓"):
-                bullets.append(truncate(line.lstrip("✓ ").strip(), LI_MAX))
+                bl = line.lstrip("✓ ").strip()
+                bsents = split_sentences(bl)
+                bullets.append(truncate(bsents[0] if bsents else bl, LI_MAX))
                 continue
             if bullets:
                 out.append('<ul class="chk">' + "".join(
@@ -885,7 +975,7 @@ def render_desc(ds, entry):
                 text = truncate(text, 90)
             elif first_para:
                 sents = split_sentences(text)
-                text = truncate(sents[0] if sents else text, 200)
+                text = truncate(" ".join(sents[:2]) if sents else text, 200)
                 first_para = False
             else:
                 text = truncate(text, PARA_MAX)
@@ -893,16 +983,21 @@ def render_desc(ds, entry):
         if bullets:
             out.append('<ul class="chk">' + "".join(
                 "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
-    out.append('<p class="tee-cta">더 많은 실제 사진과 솔직한 이용 후기는 아래 '
-               f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'
-               "[후기 보러 가기]</a>에서 확인해 보세요.</p>")
+    if entry.get("url"):
+        out.append('<p class="tee-cta">더 많은 실제 사진과 솔직한 이용 후기는 아래 '
+                   f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'
+                   "[후기 보러 가기]</a>에서 확인해 보세요.</p>")
     return "".join(out)
 
 
 def render_page(entry, date_str):
     t = entry["t"]
-    first_line = entry["ds"].split("\n")[1].strip() if "\n" in entry["ds"] else t
-    desc = truncate(first_line, 150)
+    lines = [ln.strip() for ln in entry["ds"].split("\n") if ln.strip()]
+    lead_line = lines[1] if len(lines) > 1 else (lines[0] if lines else t)
+    lead_sents = split_sentences(lead_line)
+    desc = " ".join(lead_sents[:2]) if lead_sents else lead_line
+    if len(desc) > 150:
+        desc = desc[:150].rstrip()
     url = f"{SITE}/p/{entry['slug']}.html"
     img = entry["img"]
     place = f"{entry['c']} · {entry['ci']}"
@@ -928,9 +1023,12 @@ def render_page(entry, date_str):
     hero_img = ""
     if img:
         hero_img = (f'<img src="{esc(img)}" data-fb="{esc(thumb_fallback(img))}" '
-                    f'alt="{esc(t)}" loading="eager" decoding="async" '
-                    'referrerpolicy="no-referrer" onerror="this.dataset.fb?'
-                    '(this.src=this.dataset.fb,delete this.dataset.fb):this.remove()">')
+                    f'data-fb2="{HERO_FALLBACK}" alt="{esc(t)}" loading="eager" '
+                    'decoding="async" referrerpolicy="no-referrer" '
+                    "onerror=\"var f=this.dataset.fb;if(f){this.src=f;"
+                    "this.removeAttribute('data-fb')}else{var g=this.dataset.fb2;"
+                    "if(g){this.src=g;this.removeAttribute('data-fb2')}"
+                    'else{this.remove()}}\">')
     else:
         hero_img = f'<span class="hero-t">{esc(place)}</span>'
 
@@ -965,7 +1063,7 @@ def render_page(entry, date_str):
         '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?'
         f'client={ADSENSE}" crossorigin="anonymous"></script></head>'
         '<body><div class="top"><a href="/">← 인포투데이 트래블 목록으로</a></div>'
-        '<main><div class="hero">'
+        '<div class="layout"><main class="main"><div class="hero">'
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
         f'<div class="meta">{esc(place)} · {esc(entry["ty"])}</div>'
@@ -978,6 +1076,7 @@ def render_page(entry, date_str):
         '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
         + btns_html
         + '<a class="back2" href="/">← 목록으로 돌아가기</a></main>'
+        + sidebar_html() + "</div>"
         f"<footer>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지예요</footer>"
         "</body></html>"
     )
@@ -1133,13 +1232,22 @@ def main():
         sm = SITEMAP_PATH.read_text(encoding="utf-8")
         locs = set(re.findall(r"<loc>\s*([^<]+?)\s*</loc>", sm))
         no_sitemap = [s for s in slugs if f"{SITE}/p/{s}.html" not in locs]
+        # 구형 템플릿('한눈에 보는 핵심 요약'·'상품 소개')이나 사이드바가 빠진 페이지 감지
+        stale = []
+        for path in P_DIR.glob("*.html"):
+            text = path.read_text(encoding="utf-8")
+            if "한눈에 보는 핵심 요약" in text or "<h2>상품 소개</h2>" in text \
+                    or 'class="side"' not in text:
+                stale.append(path.name)
         print(f"data {len(data)}건 / slug {len(slugs)} / 페이지 누락 {len(missing)} / "
-              f"사이트맵 누락 {len(no_sitemap)}")
+              f"사이트맵 누락 {len(no_sitemap)} / 구형 템플릿 {len(stale)}")
+        for s in stale[:10]:
+            print("  구형 템플릿:", s)
         for s in missing[:10]:
             print("  페이지 없음:", s)
         for s in no_sitemap[:10]:
             print("  사이트맵 없음:", s)
-        return 0 if not missing and not no_sitemap else 1
+        return 0 if not missing and not no_sitemap and not stale else 1
 
     # 1) 새 글 목록
     posts = []
