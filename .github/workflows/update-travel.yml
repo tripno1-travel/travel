@@ -1,0 +1,48 @@
+name: 트래블 자동 업데이트
+
+on:
+  schedule:
+    # KST 07:43 / 12:43 / 20:43 (정각·30분 지연 회피)
+    - cron: "43 22 * * *"
+    - cron: "43 3 * * *"
+    - cron: "43 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-travel
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 파이썬 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 새 여행 글 증분 업데이트
+        run: python3 scripts/update_travel.py
+
+      - name: 정합성 검사
+        run: python3 scripts/update_travel.py --check
+
+      - name: 변경분 커밋 · 푸시
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data.json p/ sitemap.xml
+            git commit -m "chore: 트래블 새 글 자동 업데이트 ($(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST'))"
+            git push
+          else
+            echo "새 여행 글 없음 — 커밋 생략"
+          fi
