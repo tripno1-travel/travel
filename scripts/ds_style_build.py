@@ -15,7 +15,10 @@ import re
 from ds_style import (  # noqa: F401
     clean_text, split_sents, has_price, to_formal, _is_hangul,
     PRICE_PAT, CONNECT_HEAD, NOISE_WORDS, FIRST_PERSON, SUBJECTIVE, POLITE_DROP,
-    page_title, normalize_ds,
+    page_title, normalize_ds, ds_to_v3, soften_sentence, clean_item,
+    section_head, LABEL, LEAD_TEMPLATES, lead_template, LEAD_BAD_START, REVIEW_KEYS, _josa,
+    split_items,
+    _subject_of, S_LEAD, S_INFO, S_MERIT, S_REVIEW,
 )
 
 HEAD_NOISE = ("목차", "할인", "쿠폰", "이벤트", "공지", "광고", "제휴", "마무리", "인사",
@@ -133,6 +136,16 @@ def to_item(sent, limit=46):
     s = clean_text(sent).strip()
     if not _usable(s):
         return None
+    if any(k in s for k in ADVICE):
+        return None
+    m_soft = re.search(r"(\S+?)(답니다|랍니다)$", s)
+    if m_soft:
+        from ds_style import _soft_to_formal
+        f = _soft_to_formal(m_soft.group(0))
+        if f:
+            s = s[:m_soft.start()] + f.rstrip(".")
+        else:
+            return None
     s = re.sub(r"^(?:%s)\s+" % "|".join(CONNECT_HEAD), "", s).strip()
     s = re.sub(r"^(?:은|는|이|가|을|를|도|만|과|와)\s+", "", s).strip()
     for _ in range(3):
@@ -389,50 +402,136 @@ def _fallback_rec(entry):
 
 
 # ---------------------------------------------------------------------------
-# 조립
+# 조립 — 새 4단 구조 (TRAVEL_STYLE.md)
 # ---------------------------------------------------------------------------
+
+PERSON_STRIP = re.compile(
+    r"^(?:그래서|그런데|또한|그리고|특히|사실|아무튼|참고로|다만|결국)?\s*"
+    r"(?:저는|저도|제가|저희는|저희가|제|나도|내가)\s*")
+
+
+def _lead3(sents, entry, banned=()):
+    """도입 2줄 — '오늘 소개할 ~입니다' + 원문에서 뽑은 배경 한 줄."""
+    ty = entry.get("ty", "")
+    place = (entry.get("ci") or entry.get("c") or "여행지").strip()
+    cands = []
+    for head, sent in sents:
+        if head:
+            continue
+        if not _usable(sent):
+            continue
+        f = soften_sentence(sent)
+        if not f:
+            continue
+        if any(f.startswith(k) for k in LEAD_BAD_START):
+            continue
+        if any(k in f for k in LEAD_SKIP):
+            continue
+        if not (20 <= len(f) <= 132):
+            continue
+        cands.append(f)
+    first = None
+    for f in cands:
+        sub = _subject_of(f, entry.get("t", ""))
+        if sub:
+            label = LABEL.get(ty, "여행 정보")
+            first = f"오늘 소개할 {label}{_josa(label, '은', '는')} {sub}입니다."
+            break
+    if not first:
+        first = lead_template(entry)
+    second = None
+    for f in cands:
+        if f == first or f.startswith(first[:12]):
+            continue
+        if any(_overlap(f, g, 6) for g in [first] + list(banned)):
+            continue
+        second = f
+        break
+    return [first] + ([second] if second else [])
+
+
+def _review3(sents, entry, used):
+    """실제 이용 후기 요약 2줄 — 원문의 경험 문장을 3인칭 요약문으로."""
+    out = []
+    for head, sent in sents:
+        if not _usable(sent):
+            continue
+        if not any(k in sent for k in REVIEW_KEYS):
+            continue
+        s = PERSON_STRIP.sub("", clean_text(sent)).strip()
+        f = soften_sentence(s)
+        if f and re.search(r"[요죠][.!]?$", f):
+            f = to_formal(f)
+            if f and re.search(r"[요죠][.!]?$", f):
+                f = None
+        if not f:
+            continue
+        if not (20 <= len(f) <= 118):
+            continue
+        if any(_overlap(f, u, 6) for u in used + out):
+            continue
+        out.append(f)
+        if len(out) >= 2:
+            break
+    if len(out) < 2:
+        from ds_style import REVIEW_FALLBACK
+        place = (entry.get("ci") or entry.get("c") or "현지").strip()
+        for fb in REVIEW_FALLBACK.get(entry.get("ty", ""), REVIEW_FALLBACK["여행 정보"]):
+            fb = fb.format(place=place)
+            if fb not in out:
+                out.append(fb)
+            if len(out) >= 2:
+                break
+    return out[:2]
+
 
 def build_detail_ds(entry, blocks):
     ty = entry.get("ty", "")
     if not blocks:
-        return normalize_ds(entry.get("ds", ""), entry)
+        return ds_to_v3(entry.get("ds", ""), entry)
 
     sents = _sentences(blocks)
     raw_text = " ".join(clean_text(b.get("text", "")) for b in blocks
                         if b.get("type") != "heading")
-    used = []
-    info = fact_lines(raw_text, entry)[:4]
 
     if ty == "숙소":
-        body_head, keys = "특장점", ROOM_KEYS
+        keys = ROOM_KEYS
     elif ty == "투어·티켓":
-        body_head, keys = "코스 안내", COURSE_KEYS
+        keys = COURSE_KEYS + ROOM_KEYS
     else:
-        body_head, keys = "핵심 포인트", ROOM_KEYS + COURSE_KEYS
+        keys = ROOM_KEYS + COURSE_KEYS + FACT_KEYS
 
-    lead = _lead(sents, info, entry)
-    used += lead
+    info = [x for x in fact_lines(raw_text, entry)[:4] if not has_price(x)]
+    used = list(info)
 
-    body = _pick(sents, keys, used + info, want=5)
-    if len(body) < 3:
-        body += _pick(sents, ("좋", "편하", "넓", "추천", "만족", "인기", "특별", "제공", "가능"),
-                      used + info, want=5)
-    body = _dedupe(body)[:5]
+    # 사실 항목이 모자라면 '사실 문장'을 항목으로 옮겨 3개까지 채운다
+    if len(info) < 3:
+        for head, sent in sents:
+            if len(info) >= 3:
+                break
+            if not _usable(sent) or not any(k in sent for k in FACT_KEYS):
+                continue
+            it = to_item(PERSON_STRIP.sub("", sent), 50)
+            if not it or has_price(it):
+                continue
+            if any(_overlap(it, u, 6) for u in used):
+                continue
+            info.append(it)
+            used.append(it)
 
-    rec = _rec_items(sents)
-    if len(rec) < 2:
-        rec = _dedupe(rec + _fallback_rec(entry))
+    points = _pick(sents, keys, used, want=4)
+    if len(points) < 3:
+        points += _pick(sents, ("좋", "편하", "넓", "추천", "만족", "인기", "특별", "제공",
+                                "가능", "갖추", "무료", "가까"), used, want=4)
+    points = _dedupe(points)[:4]
 
-    if not body:
-        body = ["현장에서 확인할 수 있는 상세 정보는 아래 후기에서 확인할 수 있습니다"]
-    lead = [x.replace("…", "") for x in lead]
-    lead = [y for y in (_no_yo(x) for x in lead) if y] or _template_lead(entry)
-    body = [y for y in (_no_yo(x) for x in body) if y] or body
-    info = [y for y in (_no_yo(x) for x in info) if y]
-    rec = [y for y in (_no_yo(x) for x in rec) if y]
-    parts = ["상품 소개\n" + " ".join(lead)]
+    lead = _lead3(sents, entry)
+    review = _review3(sents, entry, used + points + lead)
+
+    parts = [S_LEAD + "\n" + " ".join(lead)]
     if info:
-        parts.append("기본 정보\n" + "\n".join("✓ " + i for i in info[:4]))
-    parts.append(body_head + "\n" + "\n".join("✓ " + i for i in body[:5]))
-    parts.append("이런 분께 추천해요\n" + "\n".join("✓ " + i for i in rec[:3]))
+        parts.append(S_INFO + "\n" + "\n".join("✓ " + i for i in info))
+    if points:
+        parts.append(S_MERIT + "\n" + "\n".join("✓ " + i for i in points))
+    parts.append(S_REVIEW + "\n" + " ".join(review))
     return "\n\n".join(parts)

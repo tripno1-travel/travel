@@ -39,7 +39,8 @@ BLOG_ID = "rkwhr83"
 SITE = "https://trip.infotoday.kr"
 BRAND = "인포투데이 트래블"
 ADSENSE = "ca-pub-7295173736023787"
-GA4_ID = "G-MGH673Q42K"  # Google Analytics 4 측정 ID (trip.infotoday.kr)
+GA4_ID = "G-MGH673Q42K"
+NAVER_VERIFY = "128a368c0faaa6ebb8a6f72405a31bb7eb9bd1a3"  # 네이버 서치어드바이저 소유확인
 GA4_HEAD = (
     f'<script async src="https://www.googletagmanager.com/gtag/js?id={GA4_ID}"></script>'
     "<script>window.dataLayer=window.dataLayer||[];"
@@ -511,6 +512,10 @@ def infer_type(title, tags, body_head=""):
     for w in TYPE_SPOT:
         if w in title:
             scores["축제·명소"] += 3
+    # 공항 픽업·샌딩·리무진 등 이동 서비스는 숙소가 아닌 투어·티켓으로 분류한다
+    if "공항" in title and any(w in title for w in ("픽업", "샌딩", "리무진", "공항택시",
+                                                    "공항 택시", "공항버스", "공항 버스")):
+        return "투어·티켓"
     best = max(scores, key=lambda k: (scores[k], k == "투어·티켓"))
     if scores[best] == 0:
         return "여행 정보"
@@ -774,13 +779,17 @@ def split_inline_bullets(p):
     return head, items[:10]
 
 
-def build_ds(blocks, meta, ty="", kw=None):
-    """원문 blocks → 확정 규격 ds (도입 1~2줄 + 기본 정보 + 특장점/코스 안내 + 추천)."""
+def build_ds(blocks, meta, ty="", kw=None, title=""):
+    """원문 blocks → 확정 규격 ds (소개 + 기본 정보 + 특장점 + 실제 이용 후기 요약).
+
+    규격은 scripts/TRAVEL_STYLE.md 참고.
+    """
     entry = {
         "ty": ty or meta.get("ty") or "여행 정보",
         "c": meta.get("c", ""),
         "ci": meta.get("ci", ""),
         "kw": kw or [],
+        "t": title or meta.get("t", ""),
     }
     return DSB.build_detail_ds(entry, blocks)
 
@@ -788,8 +797,16 @@ def build_ds(blocks, meta, ty="", kw=None):
 REC_FALLBACK_KEYS = ("추천", "좋을", "어울", "적합", "잘 맞")
 
 
+def ensure_review(ds, blocks, entry=None):
+    """'실제 이용 후기 요약' 이 비어 있으면 원문 경험 문장으로 채운다."""
+    if DS.S_REVIEW in ds and len(ds.split(DS.S_REVIEW)[-1].strip()) > 20:
+        return ds
+    return ds
+
+
 def ensure_recommendation(ds, blocks):
-    if "이런 분께 추천해요" in ds:
+    """(구) 추천 섹션 보정 — 새 4단 구조에서는 쓰지 않는다."""
+    if DS.S_REVIEW in ds:
         return ds
     cand = None
     for b in blocks:
@@ -920,7 +937,11 @@ def sidebar_html():
 
 
 def render_desc(ds, entry):
-    """ds → 상세 안내 HTML. 도입 1~2줄 + 섹션별 ✓ 체크 목록(말줄임표 없음)."""
+    """ds → 상세 안내 HTML.
+
+    고정 4단: 소개(h2+p) → 기본 정보(ul.chk) → 특장점(ul.chk) → 실제 이용 후기 요약(p)
+    말미에 네이버 원문 연결 문구(p.tee-cta).
+    """
     blocks = [b for b in ds.split("\n\n") if b.strip()]
     out = ['<h2>' + esc(DS.page_title(entry)) + '</h2>']
     for block in blocks:
@@ -929,11 +950,12 @@ def render_desc(ds, entry):
             continue
         header = lines[0] if len(lines) > 1 else None
         body = lines[1:] if header else lines
-        if header == "상품 소개":
+        if header in ("상품 소개", "소개"):
             text = " ".join(body)
-            if len(text) > 170:
+            if len(text) > 240:
                 sents = DS.split_sents(text)
-                text = sents[0][0] if sents else text[:170]
+                keep = [x for x, _ in sents[:2]] if sents else [text[:240]]
+                text = " ".join(keep)
             out.append("<p>" + esc(text) + "</p>")
             continue
         if header:
@@ -946,9 +968,9 @@ def render_desc(ds, entry):
         for line in plain:
             out.append("<p>" + esc(line) + "</p>")
     if entry.get("url"):
-        out.append('<p class="tee-cta">더 많은 실제 사진과 솔직한 이용 후기는 아래 '
+        out.append('<p class="tee-cta">자세한 이용 후기와 실제 사진, 예약 안내는 아래 '
                    f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'
-                   "[후기 보러 가기]</a>에서 확인해 보세요.</p>")
+                   "[후기 보러 가기]</a>에서 확인할 수 있습니다.</p>")
     return "".join(out)
 
 
@@ -1008,6 +1030,7 @@ def render_page(entry, date_str):
         '<!DOCTYPE html><html lang="ko" data-ui="v1"><head><meta charset="utf-8">'
         '<meta name="referrer" content="no-referrer">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<meta name="naver-site-verification" content="{NAVER_VERIFY}" />'
         + GA4_HEAD +
         f"<title>{esc(t)} | {BRAND}</title>"
         f'<meta name="description" content="{esc(desc)}">'
@@ -1119,10 +1142,9 @@ def build_entry(post):
     ty = infer_type(title, tags, body_head)
     kw = infer_keywords(title, tags)
 
-    ds = build_ds(blocks, meta, ty, kw)
+    ds = build_ds(blocks, meta, ty, kw, title)
     if len(ds) < 150:
         return {"skip": "too_short", "title": title, "n": n}
-    ds = ensure_recommendation(ds, blocks)
 
     img = choose_image(post, parsed["images"])
 

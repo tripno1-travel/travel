@@ -101,14 +101,28 @@ PRICE_PAT = re.compile(
     r"|가격|요금|금액|비용|할인가|최저가|정가|판매가|원대|만원대|가성비")
 PRICE_WORDS = ("무료", "할인", "쿠폰")
 
-POLITE_DROP = ("는데요", "인데요", "거든요", "더라고요", "더라구요", "네요", "군요", "나요",
+POLITE_DROP = ("텐데요", "던데요", "는데요", "인데요", "거든요", "더라고요", "더라구요", "네요", "군요", "나요",
                "까요", "시죠", "게요", "세요", "ㄹ게요", "을게요", "는지요", "을까요", "지요")
 
-TYPE_TITLE = {"숙소": "숙소 안내", "투어·티켓": "투어 안내", "여행 정보": "여행 정보 안내"}
+TYPE_TITLE = {"숙소": "숙소 안내", "투어·티켓": "투어 안내",
+              "여행 정보": "여행 정보 안내", "축제·명소": "여행 정보 안내"}
+AIRPORT_HEAD = "공항 픽업·샌딩 안내"
+AIRPORT_WORDS = ("픽업", "샌딩", "리무진", "공항택시", "공항 택시", "공항버스", "공항 버스")
+
+
+def section_head(entry):
+    """상세 페이지 h2 — 공항 픽업·샌딩 안내 / 숙소 안내 / 투어 안내 / 여행 정보 안내."""
+    sh = (entry.get("sh") or "").strip()
+    if sh:
+        return sh
+    title = entry.get("t") or ""
+    if "공항" in title and any(w in title for w in AIRPORT_WORDS):
+        return AIRPORT_HEAD
+    return TYPE_TITLE.get(entry.get("ty", ""), "여행 정보 안내")
 
 
 def page_title(entry):
-    return TYPE_TITLE.get(entry.get("ty", ""), "여행 안내")
+    return section_head(entry)
 
 
 # ---------------------------------------------------------------------------
@@ -434,212 +448,471 @@ def _template_lead(entry):
     ty = entry.get("ty", "")
     place = (entry.get("ci") or entry.get("c") or "여행지").strip()
     pool = TEMPLATES.get(ty) or ["{ci} 여행을 준비하며 미리 확인하면 좋은 내용을 정리했습니다."]
-    idx = abs(hash(str(entry.get("slug") or entry.get("t")))) % len(pool)
+    key = str(entry.get("slug") or entry.get("t") or "")
+    idx = sum(ord(c) for c in key) % len(pool)
     return [pool[idx].format(ci=place)]
 
 
 # ---------------------------------------------------------------------------
-# 섹션
+# 새 4단 구조 (2026-12-06 확정 · TRAVEL_STYLE.md)
+#
+#   소개(2줄)  →  기본 정보(3~4)  →  특장점(3~4)  →  실제 이용 후기 요약(2줄)
 # ---------------------------------------------------------------------------
 
-HEAD_MAP = (
-    (("기본", "주소", "위치 안내", "개요"), "기본 정보"),
-    (("코스", "일정", "동선", "스케줄"), "코스 안내"),
-    (("추천", "이런 분", "어울리는"), "이런 분께 추천해요"),
-    (("포함", "불포함", "혜택", "옵션"), "기본 정보"),
-    (("객실", "시설", "룸", "부대", "특장", "장점", "포인트", "매력", "강점"), "특장점"),
+S_LEAD = "소개"
+S_INFO = "기본 정보"
+S_MERIT = "특장점"
+S_REVIEW = "실제 이용 후기 요약"
+OLD_HEADS = (S_LEAD, "상품 소개", S_INFO, S_MERIT, S_REVIEW, "코스 안내", "핵심 포인트",
+             "이런 분께 추천해요")
+
+LABEL = {"숙소": "숙소", "투어·티켓": "투어", "여행 정보": "여행 정보", "축제·명소": "여행지"}
+
+LEAD_TEMPLATES = {
+    "숙소": "오늘 소개할 숙소는 {place} 여행에서 하루를 온전히 쉬어가기 좋은 곳입니다.",
+    "투어·티켓": "오늘 소개할 투어는 {place}에서 하루를 알차게 보내는 데 맞춰진 일정입니다.",
+    "여행 정보": "오늘 소개할 여행 정보는 {place} 여행을 앞두고 미리 확인하면 도움이 되는 내용입니다.",
+    "축제·명소": "오늘 소개할 여행지는 {place} 일정에 넣어두면 좋은 곳입니다.",
+}
+
+# 지명이 '전체·기타' 처럼 비어 있는 글에 쓰는 지명 없는 도입
+LEAD_TEMPLATES_GENERIC = {
+    "숙소": "오늘 소개할 숙소는 하루를 온전히 쉬어가기 좋은 곳입니다.",
+    "투어·티켓": "오늘 소개할 투어는 하루를 알차게 보내는 데 맞춰진 일정입니다.",
+    "여행 정보": "오늘 소개할 여행 정보는 여행을 앞두고 미리 확인하면 도움이 되는 내용입니다.",
+    "축제·명소": "오늘 소개할 여행지는 일정에 넣어두면 좋은 곳입니다.",
+}
+
+EMPTY_PLACES = ("전체", "기타", "", "해외", "국내")
+
+
+def lead_template(entry):
+    ty = entry.get("ty", "")
+    place = (entry.get("ci") or entry.get("c") or "").strip()
+    if place in EMPTY_PLACES:
+        return LEAD_TEMPLATES_GENERIC.get(ty, LEAD_TEMPLATES_GENERIC["여행 정보"])
+    return LEAD_TEMPLATES.get(ty, LEAD_TEMPLATES["여행 정보"]).format(place=place)
+
+REVIEW_FALLBACK = {
+    "숙소": ["{place} 숙소를 실제로 묵은 날의 객실 사진과 동선이 정리되어 있습니다.",
+            "체크인부터 조식·욕실까지 현장에서 확인한 내용이 함께 담겨 있습니다."],
+    "투어·티켓": ["{place} 투어의 코스별 방문 순서와 현장 사진이 함께 정리되어 있습니다.",
+               "이동 동선과 머문 시간, 현장에서 든 생각이 순서대로 담겨 있습니다."],
+    "여행 정보": ["{place}에서 실제로 다녀온 날의 사진과 메모가 함께 정리되어 있습니다.",
+               "현장에서 달라진 점과 미리 알았으면 한 부분까지 짚어 두었습니다."],
+    "축제·명소": ["{place} 방문 당시의 분위기와 사람이 몰리는 시간대가 함께 정리되어 있습니다.",
+               "현장 사진과 이동 동선이 순서대로 담겨 있습니다."],
+}
+
+ADVICE_WORDS = ("추천합니다", "추천드립니다", "권합니다", "확인하세요", "꼭 준비")
+
+REVIEW_KEYS = ("았습니다", "었습니다", "였습니다", "해 보니", "다녀", "방문했", "이용했", "먹어",
+               "느꼈", "좋았", "편했", "만족", "인상", "아쉬", "즐겼", "걸었", "봤습니다", "챙겨")
+
+GENERIC_SUBJECT = ("상품", "호텔", "숙소", "여행", "투어", "이곳", "여기", "곳", "날", "때", "것", "분",
+                   "사람", "경우", "일정", "코스", "가격", "요금", "시간", "정도", "부분", "방법",
+                   "정보", "준비", "이번", "요즘", "사실", "저희", "제가", "저는", "매장", "음식",
+                   "메뉴", "여객선", "배편", "입장권", "예약", "거리", "위치", "전망")
+
+BAD_FIRST = ("된답니다", "답니다", "랍니다", "되기", "있기", "없기", "하기", "보내기", "먹기", "가기", "오기", "받기", "만들",
+             "들어가", "알아보", "모르", "걸리", "맞춰", "맞는", "나서", "이어", "때문에",
+             "그래서", "또한", "그리고", "하지만", "그런데", "다만", "특히", "이 ", "그 ",
+             "저 ", "이곳")
+
+BAD_ITEMS = ("현장에서 확인할 수 있는 상세 정보", "아래 후기", "기타 여행",
+             "일정에 맞춰 확인할 수 있는 항목", "정도로 충분",
+             "일정과 경비를 미리 확인", "추천드립니다", "ㅎㅎ", "ㅋㅋ", "바랩니다", "별밉니다",
+             "모았습니다", "정리했습니다", "알려드립니다", "소개합니다", "도움이 되는 내용")
+
+BAD_PAT = (
+    re.compile(r"(?<!수하)물 포함"),      # '수하물 포함' 은 정상
+    re.compile(r"<PRIVATE_PERSON>|PRIVATE_PERSON"),
+    re.compile(r"(뎁니다|댑니다|뎁니|댑니)"),
+    re.compile(r"[<>{}]"),
 )
 
+VALID_NIDA = ("습니다", "입니다", "됩니다", "합니다", "줍니다", "갑니다", "봅니다", "옵니다",
+              "십니다", "십니까", "받습니다", "있습니다", "없습니다", "드립니다", "갖습니다",
+              "줍니까", "됩니까", "갑니까", "봅니까")
 
-def canon_head(head, ty):
-    h = re.sub(r"^[\dIVX]+[.)]\s*", "", head or "").strip()
-    for keys, name in HEAD_MAP:
-        if any(k in h for k in keys):
-            return name
-    return "특장점"
+LEAD_BAD_START = ("하지만", "그러나", "그런데", "다만", "그래서", "또한", "그리고", "또 ",
+                  "결국", "아무튼", "참고로", "물론")
+
+REC_TAIL = ("분", "여행자", "커플", "가족", "사람", "친구", "부부", "신혼", "여행객")
+REC_KEYS = ("준비하는", "찾는", "싶은", "원하는", "여행을", "일정에", "일정과", "추천")
+
+FACT_HINTS = (
+    ("분 거리", 2), ("도보", 2), ("소요", 2), ("구간", 2), ("출발", 2), ("도착", 2),
+    ("체크인", 3), ("체크아웃", 3), ("운영", 2), ("영업", 2), ("예약", 1), ("포함", 1),
+    ("주차", 1), ("무료", 1), ("거리", 1), ("시간", 2), ("호선", 2), ("층", 1),
+    ("위치", 1), ("매일", 1), ("오전", 1), ("오후", 1), ("부터", 1), ("까지", 1),
+    ("가능", 1), ("제공", 1), ("갖추", 1), ("구비", 1), ("완비", 1), ("실", 1),
+    ("정원", 1), ("수용", 1), ("역", 1), ("공항", 1), ("버스", 1), ("기차", 1),
+)
+
+JONG_NIEUN = 4
 
 
-INFO_KEYS = ("주소", "위치", "체크인", "체크아웃", "운영", "출발", "소요", "도보", "분 거리",
-             "주차", "무료", "포함", "불포함", "예약", "확정", "입장", "이용 시간", "휴무",
-             "구성", "소요 시간", "차량", "픽업")
+def _josa(word, with_jong, without):
+    """받침 유무에 따라 조사를 고른다. (은/는, 이/가, 을/를)"""
+    if not word:
+        return with_jong
+    ch = word[-1]
+    if not _is_hangul(ch):
+        return without
+    d = _dec(ch)
+    if not d:
+        return without
+    return with_jong if d[2] else without
 
 
-def _info_items(lines, limit=56):
-    items = []
-    for sent in _sentences_of(lines):
-        if has_price(sent):
-            sent = PRICE_PAT.sub("", sent)
-            sent = re.sub(r"\s{2,}", " ", sent).strip(" ,·—-")
-            if len(sent) < 6:
-                continue
-        s = sent.strip(" .")
-        if len(s) < 4:
-            continue
-        if len(s) <= limit:
-            items.append(s)
+def _soft_to_formal(word):
+    """'~답니다/랍니다' → '~습니다/입니다'."""
+    for suf in ("답니다", "랍니다"):
+        if word.endswith(suf):
+            base = word[: -len(suf)]
+            if not base or not _is_hangul(base[-1]):
+                return None
+            d = _dec(base[-1])
+            if d and d[2] == JONG_NIEUN:      # '한' → '하'
+                base = base[:-1] + _comp(d[0], d[1], 0)
+            return _formal_from_stem(base)
+    return None
+
+
+def soften_sentence(text):
+    """문장 하나를 소개 기사체로 정리한다. 실패하면 None."""
+    s = clean_text(text)
+    if not s:
+        return None
+    s = s.replace("…", "").replace("...", "")
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    if any(k in s for k in BAD_ITEMS) or any(p.search(s) for p in BAD_PAT):
+        return None
+    if FIRST_PERSON.search(s):
+        s = re.sub(r"^(?:(?:그래서|그런데|또한|그리고|특히|사실|아무튼|참고로|다만)\s+)?"
+                   r"(?:저는|저도|제가|저희는|저희가|저희|제)\s+", "", s).strip()
+        if FIRST_PERSON.search(s):
+            return None
+    if has_price(s):
+        s2 = PRICE_PAT.sub("", s)
+        s2 = re.sub(r"\s{2,}", " ", s2).strip(" ,·—")
+        if len(s2) < 10:
+            return None
+        s = s2
+    toks = s.rstrip(" .").split(" ")
+    last = toks[-1].rstrip(".")
+    if last.endswith("답니다") or last.endswith("랍니다"):
+        f = _soft_to_formal(last)
+        if f:
+            s = " ".join(toks[:-1] + [f])
         else:
-            b = make_bullet(s, limit)
-            if b:
-                items.append(b)
-    return _dedupe(items)
+            return None
+    if re.search(r"(답니다|랍니다)[.!]?$", s):
+        return None
+    if any(s.rstrip(" .").endswith(x) for x in POLITE_DROP) or s.rstrip(" .").endswith("죠"):
+        return None
+    if re.search(r"[요죠][.!]?$", s):
+        f = to_formal(s)
+        if not f:
+            return None
+        s = f
+    if re.search(r"[요죠][.!]?$", s):
+        return None
+    if not s.endswith((".", "!", "?")):
+        s = s + "."
+    return s
 
 
-def _fact_line(sent):
-    """사실 문장 → '기본 정보' 한 줄. 가격 제거, 필요하면 명사형."""
-    s = clean_text(sent)
+def strip_connective(s):
+    """문장 앞 접속사·군더더기를 떼어낸다."""
+    for _ in range(3):
+        t = re.sub(r"^(?:%s)[,\s]+" % "|".join(CONNECT_HEAD), "", s).strip()
+        t = re.sub(r"^(?:그런데|그러나|하지만|또한|그래서|다만|특히|사실|참고로|아무튼|결국)\s+",
+                   "", t).strip()
+        if t == s:
+            break
+        s = t
+    return s
+
+
+def clean_item(text, limit=52):
+    """✓ 항목 하나를 정리한다. 조건에 어긋나면 None."""
+    s = (text or "").lstrip("✓").strip()
+    s = re.sub(r"^\d+[.)]\s*", "", s)
+    if not s or len(s) < 6:
+        return None
+    if any(k in s for k in BAD_ITEMS):
+        return None
+    s = strip_connective(s)
+    first = s.split(" ")[0]
+    if any(first.startswith(k) for k in BAD_FIRST):
+        return None
+    if len(first) == 1 and _is_hangul(first):
+        return None
+    if len(first) <= 6 and first.endswith(("니", "면", "서", "며", "는데", "지만")):
+        return None
+    if any(p.search(s) for p in BAD_PAT):
+        return None
+    # '~답니다/랍니다' → '~습니다/입니다' 먼저 정리
+    toks0 = s.rstrip(" .").split(" ")
+    if toks0 and (toks0[-1].endswith("답니다") or toks0[-1].endswith("랍니다")):
+        f0 = _soft_to_formal(toks0[-1].rstrip(" .,)"))
+        if not f0:
+            return None
+        toks0[-1] = f0.rstrip(".")
+        s = " ".join(toks0)
+
+    if any(s.endswith(x) for x in POLITE_DROP) or s.endswith("죠"):
+        return None
+    if re.search(r"(해요|예요|이에요|있어요|없어요|거든요|더라고요)[.!]?$", s):
+        return None
+    if s.endswith(REC_TAIL) and any(k in s for k in REC_KEYS):
+        return None
+    if FIRST_PERSON.search(s):
+        s = re.sub(r"^(?:(?:그래서|그런데|또한|그리고|특히|사실|아무튼|참고로|다만)\s+)?"
+                   r"(?:저는|저도|제가|저희는|저희가|저희|제)\s+", "", s).strip()
+        s = re.sub(r"\s?저는\s?", " ", s)
+        s = re.sub(r"\s{2,}", " ", s).strip()
+        if FIRST_PERSON.search(s) or len(s) < 10:
+            return None
     if has_price(s):
         s = PRICE_PAT.sub("", s)
         s = re.sub(r"\s{2,}", " ", s).strip(" ,·—")
-    return s.strip(" .")
+        if len(s) < 10:
+            return None
+    s = s.rstrip(" .")
+    toks = s.split(" ")
+    if toks and (toks[-1].endswith("답니다") or toks[-1].endswith("랍니다")):
+        f = _soft_to_formal(toks[-1])
+        if not f:
+            return None
+        toks[-1] = f.rstrip(".")
+        s = " ".join(toks)
+    if len(s) > limit:
+        b = make_bullet(s + ".")
+        if not b:
+            return None
+        s = b
+    if len(s) < 6 or len(s) > limit + 14:
+        return None
+    return s
 
 
-def _rec_items(lines, limit=44):
-    items = []
-    for sent in _sentences_of(lines):
-        s = PRICE_PAT.sub("", sent)
-        s = re.sub(r"(?:에게|께|한테)?\s*(?:추천|권해)\s*(?:드립니다|합니다|드려요|해요|드림)$", "", s)
-        s = s.strip(" .")
-        if not s:
-            continue
-        for piece in re.split(r",\s|\s및\s|·|/", s):
-            p = piece.strip(" .")
-            p = re.sub(r"^(?:%s)\s+" % "|".join(CONNECT_HEAD), "", p)
-            p = re.sub(r"(?:에게|께)\s*(?:추천|권해)\s*(?:드립니다|합니다)?$", "", p).strip(" .")
-            if len(p) < 6 or len(p) > limit:
-                continue
-            if p.endswith(("요", "다", "까", "죠", "네", "며", "고", "서", "면", "니")):
-                continue
-            if not _is_hangul(p[0]):
-                continue
-            if any(k in p for k in ("추천", "아래", "블로그", "가격")):
-                continue
-            items.append(p)
-    return _dedupe(items)
-
-
-def _fallback_rec(entry):
-    ty = entry.get("ty", "")
-    place = (entry.get("ci") or entry.get("c") or "이 지역").strip()
-    table = {
-        "숙소": [f"{place}에서 묵을 곳을 찾는 분", "가족·연인과 함께 움직이는 여행자"],
-        "투어·티켓": [f"{place} 일정에 하루를 더 쓰고 싶은 분", "이동과 예약을 한 번에 정리하려는 분"],
-        "여행 정보": [f"{place} 여행을 준비하는 분", "일정과 경비를 미리 확인하려는 분"],
-    }
-    return table.get(ty) or [f"{place} 여행을 준비하는 분"]
-
-
-def _fill_points(entry, items, need=3):
-    place = (entry.get("ci") or entry.get("c") or "").strip()
-    ty = entry.get("ty", "")
-    extra = []
-    if place and ty:
-        extra.append(f"{place} {ty} 일정에 맞춰 확인할 수 있는 항목")
-    for k in (entry.get("kw") or [])[:3]:
-        k = str(k).strip()
-        if k and 2 <= len(k) <= 24 and not has_price(k):
-            extra.append(k)
-    return _dedupe(items + extra)[:need]
-
-
-# ---------------------------------------------------------------------------
-# 메인
-# ---------------------------------------------------------------------------
-
-def normalize_ds(ds, entry):
-    """raw ds → 규격화된 ds 텍스트 (render_desc가 HTML로 바꾼다)."""
-    ds = (ds or "").strip()
-    ty = entry.get("ty", "")
-
-    lead_lines, sections = [], []
-    for raw_block in re.split(r"\n\s*\n", ds):
-        lines = [ln.strip() for ln in raw_block.split("\n") if ln.strip()]
+def _split_blocks(ds):
+    """ds 텍스트 → (도입 줄들, [(머리글, 본문 줄들)])"""
+    lead, sections = [], []
+    for raw in re.split(r"\n\s*\n", ds or ""):
+        lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
         if not lines:
             continue
         head = lines[0] if len(lines) > 1 else None
         body = lines[1:] if head else lines
         if head is None:
-            lead_lines.extend(body)
-        elif re.search(r"^(상품 ?소개|소개|개요)$", head) and not sections:
-            lead_lines.extend(body)
+            lead.extend(body)
+        elif head in (S_LEAD, "상품 소개", "소개", "개요"):
+            lead.extend(body)
         else:
-            sections.append((canon_head(head, ty), body))
+            sections.append((head, body))
+    return lead, sections
 
-    grouped = {}
+
+SUBJ_BAD_TAIL = ("에서", "으로", "로", "때", "때는", "경우", "면", "며", "고", "서", "지")
+SUBJ_BAD_WORD = ("하", "했", "봤", "볼", "고를", "계획", "준비", "확인", "생각", "경우", "때")
+
+
+def _subject_of(sentence, title=""):
+    """도입 첫 문장에서 '~은/는' 주어를 뽑는다. 제목에 있는 이름만 인정한다."""
+    s = (sentence or "").strip()
+    m = re.match(r"^([가-힣A-Za-z0-9·\s]{2,24}?)(?:은|는)\s", s)
+    if not m:
+        return None
+    sub = m.group(1).strip()
+    if len(sub) < 3 or len(sub) > 22 or any(g == sub for g in GENERIC_SUBJECT):
+        return None
+    if has_price(sub):
+        return None
+    if sub[-1] in "하되있없어아여져오주라":
+        return None
+    if re.search(r"(하는|되는|있는|없는|한|된|인|할|될|같은|위한)$", sub.split(" ")[-1]):
+        return None
+    if any(v in sub for v in ("이동하", "선택하", "준비하", "확인하", "찾아", "다녀",
+                             "비교한", "이번에", "상품", "봤", "했", "고를", "계획")):
+        return None
+    if sub.endswith(SUBJ_BAD_TAIL):
+        return None
+    # 제목에 등장하는 고유명사만 주어로 인정 (문장 파편 방지)
+    if title:
+        flat_t = re.sub(r"[\s·,|｜()\[\]'\"]", "", title)
+        flat_s = re.sub(r"[\s·,|｜()\[\]'\"]", "", sub)
+        if flat_s not in flat_t:
+            return None
+    if re.fullmatch(r"\d+\s*(?:월|년|일|시|주)", sub):
+        return None
+    if len(re.findall(r"[가-힣]", sub)) < 2:
+        return None
+    return sub
+
+
+def _lead3(lead_lines, entry, banned=()):
+    """도입 2줄 — '오늘 소개할 ~입니다' + 원문에서 뽑은 배경 한 줄."""
+    ty = entry.get("ty", "")
+    place = (entry.get("ci") or entry.get("c") or "여행지").strip()
+    sents = [x for x in (soften_sentence(s) for s in _sentences_of(lead_lines)) if x]
+
+    first = None
+    for s in sents:
+        sub = _subject_of(s, entry.get("t", ""))
+        if sub:
+            first = f"오늘 소개할 {LABEL.get(ty, '여행 정보')}{_josa(LABEL.get(ty, '여행 정보'), '은', '는')} {sub}입니다."
+            break
+
+    second = None
+    for s in sents:
+        if any(s.startswith(k) for k in LEAD_BAD_START):
+            continue
+        if first and s.startswith(first[:12]):
+            continue
+        if any(_overlaps(s, b, 6) for b in banned):
+            continue
+        if 18 <= len(s) <= 150:
+            second = s
+            break
+
+    if not first:
+        first = lead_template(entry)
+    if not second:
+        second = sents[0] if sents else None
+    if second and second == first:
+        second = None
+    out = [first] + ([second] if second else [])
+    return out
+
+
+def _fact_score(item):
+    score = 2 if re.search(r"\d", item) else 0
+    for key, w in FACT_HINTS:
+        if key in item:
+            score += w
+    if re.search(r"(좋|편하|만족|인상|넓|조용|깔끔|친절|훌륭|아늑|여유)", item):
+        score -= 2
+    return score
+
+
+def split_items(items):
+    """항목들을 '기본 정보'(사실) / '특장점'(매력) 으로 나눈다."""
+    scored = [(i, it, _fact_score(it)) for i, it in enumerate(items)]
+    chosen = [i for i, it, sc in sorted(scored, key=lambda x: (-x[2], x[0])) if sc >= 3][:4]
+    facts = [items[i] for i in sorted(chosen)]
+    rest = [it for it in items if it not in facts]
+    if len(facts) < 3:
+        for it in list(rest):
+            if len(facts) >= 3:
+                break
+            if _fact_score(it) >= 1:
+                facts.append(it)
+                rest.remove(it)
+        facts = [it for it in items if it in facts]
+    if len(facts) < 3:
+        for it in list(rest):
+            if len(facts) >= 3:
+                break
+            facts.append(it)
+            rest.remove(it)
+    facts = _dedupe(facts)[:4]
+    points = _dedupe([it for it in rest if it not in facts])[:4]
+    # 특장점이 비면 기본 정보에서 되돌려 채운다 (기본 정보는 최소 1줄 유지)
+    while len(points) < 2 and len(facts) > 2:
+        points.insert(0, facts.pop())
+    if not points and len(facts) == 2:
+        scored2 = sorted(range(len(facts)), key=lambda i: _fact_score(facts[i]))
+        points.append(facts.pop(scored2[0]))
+    return facts, points
+
+
+def _review3(pool, entry, used=()):
+    """실제 이용 후기 요약 2줄 — 경험 문장 우선, 없으면 사실 기반 안내."""
+    ty = entry.get("ty", "")
+    picked = []
+    for s in pool:
+        if any(k in s for k in ADVICE_WORDS):
+            continue
+        if any(k in s for k in REVIEW_KEYS) and len(s) >= 14:
+            if any(_overlaps(s, u, 6) for u in picked + list(used)):
+                continue
+            picked.append(s)
+        if len(picked) >= 2:
+            break
+    if len(picked) < 2:
+        for s in pool:
+            if s in picked:
+                continue
+            if any(_overlaps(s, u, 6) for u in picked + list(used)):
+                continue
+            if 16 <= len(s) <= 120:
+                picked.append(s)
+            if len(picked) >= 2:
+                break
+    if len(picked) < 2:
+        place = (entry.get("ci") or entry.get("c") or "현지").strip()
+        for fb in REVIEW_FALLBACK.get(ty, REVIEW_FALLBACK["여행 정보"]):
+            fb = fb.format(place=place)
+            if fb not in picked:
+                picked.append(fb)
+            if len(picked) >= 2:
+                break
+    return picked[:2]
+
+
+def ds_to_v3(ds, entry):
+    """기존 ds(구 4단) → 새 4단. 이미 새 구조면 그대로 돌려준다(멱등)."""
+    ds = (ds or "").strip()
+    # 이미 새 4단이면 그대로 (멱등)
+    if S_REVIEW in ds:
+        return ds
+
+    lead_lines, sections = _split_blocks(ds)
+    items, rec_lines = [], []
     for head, body in sections:
-        grouped.setdefault(head, []).extend(body)
+        if head == "이런 분께 추천해요":
+            rec_lines.extend(body)
+            continue
+        for ln in body:
+            ln = ln.strip()
+            if ln.startswith("✓"):
+                items.append(ln)
+            elif ln:
+                items.append("✓ " + ln)
+    items = _dedupe([x for x in (clean_item(i) for i in items) if x])
+    if len(items) < 6:
+        for ln in lead_lines:
+            for sent in _sentences_of([ln]):
+                c = clean_item(sent)
+                if c and c not in items and len(items) < 8:
+                    items.append(c)
 
-    # 1) 기본 정보 / 특장점·코스 안내 / 추천
-    info_lines = grouped.pop("기본 정보", [])
-    course_lines = grouped.pop("코스 안내", [])
-    point_lines = grouped.pop("특장점", [])
-    rec_lines = grouped.pop("이런 분께 추천해요", [])
+    if len(items) < 5:
+        for ln in lead_lines:
+            for sent in _sentences_of([ln]):
+                c = clean_item(sent)
+                if c and c not in items:
+                    items.append(c)
 
-    # 기본 정보에 들어갈 사실 문장은 본문 어디에 있든 끌어온다
-    extra_facts = []
-    if len(_info_items(info_lines)) < 3:
-        for _, body in sections:
-            for ln in body:
-                for sent in _sentences_of([ln]):
-                    if any(k in sent for k in INFO_KEYS) and len(sent) <= 60:
-                        extra_facts.append(sent)
-    info = _info_items(info_lines + extra_facts)[:4]
+    facts, points = split_items(items)
+    lead = _lead3(lead_lines, entry, banned=facts + points)
+    pool = [i if i.endswith(".") else i + "." for i in items] + \
+           [s for s in (soften_sentence(x) for x in _sentences_of(lead_lines)) if s]
+    review = _review3(pool, entry, used=facts + points + lead)
 
-    body_head = "코스 안내" if (ty == "투어·티켓" and course_lines) else (
-        "특장점" if ty == "숙소" else ("코스 안내" if course_lines else "핵심 포인트"))
-    body_lines = course_lines + point_lines if body_head == "코스 안내" else point_lines
-    if body_head == "핵심 포인트":
-        body_lines = body_lines + course_lines
-
-    body_items = []
-    for sent in _sentences_of(body_lines):
-        b = make_bullet(sent)
-        if b and not any(_overlaps(b, i, 6) for i in info):
-            body_items.append(b)
-    body_items = _dedupe(body_items)[:5]
-
-    # 부족하면 다른 섹션에서 보충
-    if len(body_items) < 3:
-        for head, body in grouped.items():
-            for sent in _sentences_of(body):
-                b = make_bullet(sent)
-                if b and not any(_overlaps(b, i, 6) for i in info + body_items):
-                    body_items.append(b)
-            if len(body_items) >= 3:
-                break
-        body_items = _dedupe(body_items)[:5]
-
-    if not body_items:
-        body_items = _fill_points(entry, [], 3)
-
-    if len(info) < 3:
-        info = _fill_points(entry, info, 3)
-
-    # 2) 추천
-    rec = _rec_items(rec_lines)
-    if len(rec) < 2:
-        pool = []
-        for _, body in sections:
-            for ln in body:
-                if any(k in ln for k in ("추천", "좋을", "어울", "적합", "잘 맞")):
-                    pool.append(ln)
-        rec = _dedupe(rec + _rec_items(pool))
-    if len(rec) < 2:
-        rec = _dedupe(rec + _fallback_rec(entry))
-
-    # 3) 도입 — 스펙·가격·항목 중복 금지
-    all_bullets = info + body_items + rec
-    lead = _lead_from_lines(lead_lines, all_bullets)
-    if not lead:
-        for _, body in sections:
-            lead = _lead_from_lines(body, all_bullets)
-            if lead:
-                break
-    if not lead:
-        lead = _template_lead(entry)
-
-    parts = ["상품 소개\n" + " ".join(lead)]
-    if info:
-        parts.append("기본 정보\n" + "\n".join("✓ " + i for i in info))
-    parts.append(body_head + "\n" + "\n".join("✓ " + i for i in body_items))
-    parts.append("이런 분께 추천해요\n" + "\n".join("✓ " + i for i in rec[:3]))
+    parts = [S_LEAD + "\n" + " ".join(lead)]
+    if facts:
+        parts.append(S_INFO + "\n" + "\n".join("✓ " + i for i in facts))
+    if points:
+        parts.append(S_MERIT + "\n" + "\n".join("✓ " + i for i in points))
+    parts.append(S_REVIEW + "\n" + " ".join(review))
     return "\n\n".join(parts)
+
+
+def normalize_ds(ds, entry):
+    """이전 이름 유지용 별칭."""
+    return ds_to_v3(ds, entry)
