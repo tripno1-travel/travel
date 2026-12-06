@@ -936,11 +936,17 @@ def sidebar_html():
     return _SIDEBAR_CACHE
 
 
+def para(text):
+    """본문 `<p>` 한 문단. 마침표 뒤 다음 문장은 `<br>`로 내린다(§13-1)."""
+    return "<p>" + DS.br_after_period(esc(text)) + "</p>"
+
+
 def render_desc(ds, entry):
     """ds → 상세 안내 HTML.
 
     고정 4단: 소개(h2+p) → 기본 정보(ul.chk) → 특장점(ul.chk) → 실제 이용 후기 요약(p)
     말미에 네이버 원문 연결 문구(p.tee-cta).
+    본문 `<p>` 는 마침표마다 줄을 바꾼다(공통 제작 원칙 §13-1, `para()`).
     """
     blocks = [b for b in ds.split("\n\n") if b.strip()]
     out = ['<h2>' + esc(DS.page_title(entry)) + '</h2>']
@@ -956,7 +962,7 @@ def render_desc(ds, entry):
                 sents = DS.split_sents(text)
                 keep = [x for x, _ in sents[:2]] if sents else [text[:240]]
                 text = " ".join(keep)
-            out.append("<p>" + esc(text) + "</p>")
+            out.append(para(text))
             continue
         if header:
             out.append("<h3>" + esc(header) + "</h3>")
@@ -966,7 +972,7 @@ def render_desc(ds, entry):
             out.append('<ul class="chk">' + "".join(
                 "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
         for line in plain:
-            out.append("<p>" + esc(line) + "</p>")
+            out.append(para(line))
     if entry.get("url"):
         out.append('<p class="tee-cta">자세한 이용 후기와 실제 사진, 예약 안내는 아래 '
                    f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'

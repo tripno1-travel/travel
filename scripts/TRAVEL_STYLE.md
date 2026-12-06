@@ -26,6 +26,16 @@
 - 문장은 짧게 끊고, 한 항목은 한 줄(가급적 45자 이내)로 끝맺는다.
 - 말줄임표(`...`, `…`)로 문장을 자르지 않는다. 끝까지 쓴다.
 
+## 2-1. 마침표 뒤 줄바꿈 (2026-12-06 공통 제작 원칙 §13-1)
+
+- 본문 `<p>` 안에서 문장이 마침표(`.`)로 끝나면 다음 문장을 같은 줄에 잇지 않고 `<br>`로 내린다.
+- 모바일에서 1~2문장씩 끊겨 읽히게 만드는 규칙이다. 화면에서 두 문장이 한 줄에 붙어 있으면 실패.
+- 적용 위치: 상세 페이지 `.desc` 안의 `<p>`(도입부·실제 이용 후기 요약).
+- 제외: `h1` 제목·`h2`/`h3` 머리글·breadcrumb·CTA 링크(`p.tee-cta`) 내부, 소수·날짜(`1.5`, `2026.12.06`).
+- `data.json` 의 `ds` 는 평문 그대로 두고, 렌더 단계(`update_travel.render_desc()` → `para()`)에서 붙인다.
+  그래야 `meta description`·JSON-LD 같은 순수 텍스트 필드에 태그가 새지 않는다.
+- 자동 검사: `python3 scripts/qa_sentence_breaks.py` — 두 문장이 한 줄에 붙은 본문 `<p>` 0건이어야 한다.
+
 ## 3. 고정 4단 구성
 
 상세 페이지 본문은 아래 순서를 바꾸지 않는다.
@@ -73,6 +83,7 @@
 | 가격 숫자(`~원/엔/달러/바트`) | 0건 (제목 제외) |
 | 상단 회색 요약 박스·키워드 알약 | 금지 |
 | 1인칭(`제가`·`저는`)·`ㅎㅎ` | 0건 |
+| 두 문장이 `<br>` 없이 한 줄에 붙은 본문 `<p>` | 0건 |
 | 깨진 태그·잘린 어미(`~되기 때문에` 시작 항목) | 0건 |
 
 ## 6. 절대 바꾸지 않는 것 (100% 보존)
@@ -88,11 +99,12 @@
 
 | 파일 | 역할 |
 | --- | --- |
-| `scripts/ds_style.py` | 문체·항목 정규화, `section_head()`, `normalize_ds()`(기존 ds → 새 4단) |
-| `scripts/ds_style_build.py` | 원문 blocks → 새 4단 `ds` 생성 (`build_detail_ds`) |
+| `scripts/ds_style.py` | 문체·항목 정규화, `section_head()`, `normalize_ds()`(기존 ds → 새 4단), `br_after_period()`(마침표 뒤 `<br>`) |
+| `scripts/ds_style_build.py` | 원문 blocks → 새 4단 `ds` 생성 (`build_detail_ds`) — `ds` 는 평문, 줄바꿈은 렌더 단계 |
 | `scripts/curated_ds.py` | 메인 노출 최신 글·TOP 3 의 원문 분석 수작업 원고(`slug` → `ds`) |
-| `scripts/update_travel.py` | 상세 페이지 렌더링(`render_desc`·`render_page`), 매일 자동 수집 |
+| `scripts/update_travel.py` | 상세 페이지 렌더링(`render_desc`·`para`·`render_page`), 매일 자동 수집 |
 | `scripts/rebuild_pages.py` | `data.json` + 수작업 원고 → 전체 `p/*.html` 재생성 |
+| `scripts/qa_sentence_breaks.py` | 본문 `<p>` 두 문장 한 줄 0건 검사 |
 
 ## 8. 자동 갱신
 

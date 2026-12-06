@@ -311,6 +311,26 @@ def split_sents(text):
     return out
 
 
+# ---------------------------------------------------------------------------
+# 마침표 뒤 줄바꿈 — 공통 제작 원칙 §13-1 (2026-12-06 신설)
+#   문장이 마침표(`.`)로 끝나면 다음 문장을 같은 줄에 잇지 않고 `<br>`로 내린다.
+#   · 소수·날짜(`1.5`, `2026.12.06`)처럼 마침표 뒤에 공백이 없는 경우는 그대로 둔다.
+#   · 말줄임표(`...`)는 앞 글자가 마침표라 걸리지 않는다.
+#   · 반드시 HTML escape 를 마친 문자열에 적용한다(속성·JSON-LD 에는 쓰지 않는다).
+# ---------------------------------------------------------------------------
+SENT_PERIOD = re.compile(r"(?<![.\u2026])\.\s+(?=[\uac00-\ud7a3A-Za-z0-9\"\u201c'(\[])")
+
+
+def br_after_period(html_text):
+    """마침표로 끝난 문장 뒤를 `<br>`로 줄바꿈한다(이스케이프된 HTML 조각용)."""
+    return SENT_PERIOD.sub(".<br>", html_text or "")
+
+
+def has_two_sentences_on_one_line(html_text):
+    """`<br>` 없이 두 문장이 한 줄에 붙어 있는지 판정한다(검사용)."""
+    return bool(SENT_PERIOD.search(html_text or ""))
+
+
 def has_price(s):
     return bool(PRICE_PAT.search(s or ""))
 

@@ -487,6 +487,14 @@ def _review3(sents, entry, used):
 
 
 def build_detail_ds(entry, blocks):
+    """원문 blocks → 고정 4단 `ds` 텍스트.
+
+    `ds` 는 평문이다(마침표 뒤 줄바꿈 `<br>` 은 렌더 단계에서 붙인다).
+    도입부·후기 요약은 문장을 공백으로 이어 두고,
+    `update_travel.render_desc()` 가 `ds_style.br_after_period()` 로
+    마침표마다 `<br>` 를 넣어 공통 제작 원칙 §13-1 을 만족시킨다.
+    여기서 문장 사이에 줄바꿈을 넣으면 `<p>` 가 쪼개지므로 넣지 않는다.
+    """
     ty = entry.get("ty", "")
     if not blocks:
         return ds_to_v3(entry.get("ds", ""), entry)
