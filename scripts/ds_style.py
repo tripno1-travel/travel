@@ -274,10 +274,22 @@ FIX_WORDS = (
 )
 
 
+_IE_IPNIDA = re.compile(r"([\uac00-\ud7a3])이입니다")
+
+
+def _fix_ie(m):
+    """'점이입니다' → '점입니다' (앞 글자에 받침이 있을 때만)."""
+    d = _dec(m.group(1))
+    if d and d[2]:
+        return m.group(1) + "입니다"
+    return m.group(0)
+
+
 def clean_text(s):
     s = (s or "").replace("\xa0", " ")
     for a, b in FIX_WORDS:
         s = s.replace(a, b)
+    s = _IE_IPNIDA.sub(_fix_ie, s)
     s = re.sub(r"https?://\S+", " ", s)
     s = re.sub(r"\S+\.(?:com|net|kr)\b\S*", " ", s)
     s = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", " ", s)
@@ -593,6 +605,10 @@ def _soft_to_formal(word):
             return None
         if base in ("있", "없"):
             return base + "습니다."
+        if base.endswith("이") and len(base) >= 2:
+            d0 = _dec(base[-2])
+            if d0 and d0[2]:                  # '방법이랍니다' → '방법입니다'
+                return base[:-1] + "입니다."
         if base.endswith("하"):
             return base[:-1] + "합니다."
         d = _dec(base[-1])
@@ -674,6 +690,7 @@ def formal_ok(sentence):
 def clean_item(text, limit=52):
     """✓ 항목 하나를 정리한다. 조건에 어긋나면 None."""
     s = (text or "").lstrip("✓").strip()
+    s = clean_text(s)
     s = re.sub(r"^\d+[.)]\s*", "", s)
     if not s or len(s) < 6:
         return None
