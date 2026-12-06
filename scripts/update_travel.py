@@ -29,6 +29,9 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+import ds_style as DS
+import ds_style_build as DSB
+
 ROOT = Path(__file__).resolve().parents[1]
 KST = timezone(timedelta(hours=9))
 
@@ -771,111 +774,15 @@ def split_inline_bullets(p):
     return head, items[:10]
 
 
-def build_ds(blocks, meta):
-    paras = [b for b in blocks]
-    if not paras:
-        return ""
-
-    lead_block = None
-    for b in paras:
-        if b["type"] == "para" and len(b["text"]) >= 20:
-            lead_block = b
-            break
-    if lead_block is None:
-        return ""
-
-    lead_sents = split_sentences(lead_block["text"])
-    lead = ""
-    for sent in lead_sents[:2]:
-        cand = (lead + " " + sent).strip()
-        if lead and len(cand) > LEAD_MAX:
-            break
-        lead = cand
-    if not lead:
-        lead = lead_block["text"]
-    if len(lead) > LEAD_MAX:
-        lead = lead[:LEAD_MAX].rstrip() + "…"
-
-    sections = []
-    cur_head = None
-    cur_paras = []
-    skip_section = False
-    used_lead = False
-    total = 0
-
-    def flush():
-        nonlocal cur_head, cur_paras
-        if cur_head and cur_paras:
-            sections.append((cur_head, cur_paras[:]))
-        cur_head, cur_paras = None, []
-
-    for b in paras:
-        if b is lead_block:
-            used_lead = True
-            continue
-        if b["type"] == "heading":
-            flush()
-            head = re.sub(r"^\d+[.)]\s*", "", b["text"]).strip()
-            head = re.sub(r"[·•]+\s*$", "", head)
-            if len(head) < 2:
-                head = None
-                continue
-            if len(head) > 28 or re.search(r"(!!|쿠폰|할인|잠깐|이벤트)", head):
-                skip_section = True
-                cur_head = None
-                continue
-            if "추천" in head and ("분" in head or "까" in head or "?" in b["text"]):
-                head = "이런 분께 추천해요"
-            skip_section = False
-            cur_head = head
-        else:
-            if skip_section:
-                continue
-            p = b["text"]
-            if len(p) < 15:
-                continue
-            if cur_head is None:
-                # 소제목 없이 이어지는 문단은 도입부에 붙인다
-                if len(sections) == 0 and len(lead) < LEAD_MAX:
-                    extra = split_sentences(p)[0]
-                    lead = (lead + " " + extra).strip()
-                    if len(lead) > LEAD_MAX:
-                        lead = lead[:LEAD_MAX].rstrip() + "…"
-                    continue
-                cur_head = "여행 안내"
-            if len(p) > PARA_MAX:
-                p = p[:PARA_MAX].rstrip() + "…"
-            head, items = split_inline_bullets(p)
-            if head:
-                cur_paras.append(head)
-            for item in items:
-                cur_paras.append("✓ " + item)
-            total += len(p)
-    flush()
-
-    # 너무 길면 앞쪽 섹션만 남긴다
-    trimmed = []
-    acc = len(lead)
-    for head, ps in sections:
-        block_len = len(head) + sum(len(p) for p in ps)
-        if acc + block_len > 2600 and trimmed:
-            break
-        trimmed.append((head, ps))
-        acc += block_len
-
-    parts = ["상품 소개\n" + lead]
-    for head, ps in trimmed:
-        if head == "이런 분께 추천해요":
-            joined = " ".join(ps)
-            sents = split_sentences(joined)
-            pick = [s for s in sents if any(k in s for k in REC_FALLBACK_KEYS)]
-            rec = pick[0] if pick else (sents[0] if sents else joined)
-            if len(rec) > 90:
-                rec = rec[:86].rstrip() + "…"
-            parts.append(head + "\n" + rec)
-        else:
-            parts.append(head + "\n" + "\n".join(ps))
-    return "\n\n".join(parts)
+def build_ds(blocks, meta, ty="", kw=None):
+    """원문 blocks → 확정 규격 ds (도입 1~2줄 + 기본 정보 + 특장점/코스 안내 + 추천)."""
+    entry = {
+        "ty": ty or meta.get("ty") or "여행 정보",
+        "c": meta.get("c", ""),
+        "ci": meta.get("ci", ""),
+        "kw": kw or [],
+    }
+    return DSB.build_detail_ds(entry, blocks)
 
 
 REC_FALLBACK_KEYS = ("추천", "좋을", "어울", "적합", "잘 맞")
@@ -1013,46 +920,31 @@ def sidebar_html():
 
 
 def render_desc(ds, entry):
+    """ds → 상세 안내 HTML. 도입 1~2줄 + 섹션별 ✓ 체크 목록(말줄임표 없음)."""
     blocks = [b for b in ds.split("\n\n") if b.strip()]
-    out = ['<h2>상세 안내</h2>']
-    first_para = True
+    out = ['<h2>' + esc(DS.page_title(entry)) + '</h2>']
     for block in blocks:
         lines = [ln.strip() for ln in block.split("\n") if ln.strip()]
         if not lines:
             continue
         header = lines[0] if len(lines) > 1 else None
         body = lines[1:] if header else lines
-        if header:
-            if header == "상품 소개":
-                pass  # 반복되는 섹션 제목은 숨긴다
-            elif header == "이런 분께 추천해요":
-                out.append("<h3>이런 분께 추천해요</h3>")
-            else:
-                out.append("<h3>" + esc(header) + "</h3>")
-        bullets = []
-        for line in body:
-            if line.startswith("✓"):
-                bl = line.lstrip("✓ ").strip()
-                bsents = split_sentences(bl)
-                bullets.append(truncate(bsents[0] if bsents else bl, LI_MAX))
-                continue
-            if bullets:
-                out.append('<ul class="chk">' + "".join(
-                    "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
-                bullets = []
-            text = line
-            if header == "이런 분께 추천해요":
-                text = truncate(text, 90)
-            elif first_para:
-                sents = split_sentences(text)
-                text = truncate(" ".join(sents[:2]) if sents else text, 200)
-                first_para = False
-            else:
-                text = truncate(text, PARA_MAX)
+        if header == "상품 소개":
+            text = " ".join(body)
+            if len(text) > 170:
+                sents = DS.split_sents(text)
+                text = sents[0][0] if sents else text[:170]
             out.append("<p>" + esc(text) + "</p>")
+            continue
+        if header:
+            out.append("<h3>" + esc(header) + "</h3>")
+        bullets = [ln.lstrip("✓ ").strip() for ln in body if ln.startswith("✓")]
+        plain = [ln for ln in body if not ln.startswith("✓")]
         if bullets:
             out.append('<ul class="chk">' + "".join(
                 "<li>" + esc(b) + "</li>" for b in bullets) + "</ul>")
+        for line in plain:
+            out.append("<p>" + esc(line) + "</p>")
     if entry.get("url"):
         out.append('<p class="tee-cta">더 많은 실제 사진과 솔직한 이용 후기는 아래 '
                    f'<a href="{esc(entry["url"])}" target="_blank" rel="noopener">'
@@ -1067,7 +959,8 @@ def render_page(entry, date_str):
     lead_sents = split_sentences(lead_line)
     desc = " ".join(lead_sents[:2]) if lead_sents else lead_line
     if len(desc) > 150:
-        desc = desc[:150].rstrip()
+        sents = DS.split_sents(desc)
+        desc = sents[0][0] if sents else desc[:150].rstrip()
     url = f"{SITE}/p/{entry['slug']}.html"
     img = entry["img"]
     place = f"{entry['c']} · {entry['ci']}"
@@ -1110,8 +1003,6 @@ def render_page(entry, date_str):
                 f'href="{esc(entry["url"])}">후기 보러 가기</a>')
     btns_html = '<div class="btns">' + "".join(btns) + "</div>"
 
-    kw_html = "".join(f"<span>#{esc(k)}</span>" for k in kw)
-    kw_summary = " · ".join(kw[:3])
 
     return (
         '<!DOCTYPE html><html lang="ko" data-ui="v1"><head><meta charset="utf-8">'
@@ -1138,17 +1029,12 @@ def render_page(entry, date_str):
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
         f'<div class="meta">{esc(place)} · {esc(entry["ty"])}</div>'
-        f'<div class="kw">{kw_html}</div>'
         + btns_html
-        + '<div class="summary"><h2>한눈에 보는 핵심 정보</h2><dl>'
-        f"<dt>위치</dt><dd>{esc(place)}</dd>"
-        f"<dt>분류</dt><dd>{esc(entry['ty'])}</dd>"
-        f"<dt>키워드</dt><dd>{esc(kw_summary)}</dd></dl></div>"
-        '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
+        + '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
         + btns_html
         + '<a class="back2" href="/">← 목록으로 돌아가기</a></main>'
         + sidebar_html() + "</div>"
-        f"<footer>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지예요</footer>"
+        f"<footer>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지입니다</footer>"
         "</body></html>"
     )
 
@@ -1233,7 +1119,7 @@ def build_entry(post):
     ty = infer_type(title, tags, body_head)
     kw = infer_keywords(title, tags)
 
-    ds = build_ds(blocks, meta)
+    ds = build_ds(blocks, meta, ty, kw)
     if len(ds) < 150:
         return {"skip": "too_short", "title": title, "n": n}
     ds = ensure_recommendation(ds, blocks)
