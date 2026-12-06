@@ -17,6 +17,7 @@ from ds_style import (  # noqa: F401
     PRICE_PAT, CONNECT_HEAD, NOISE_WORDS, FIRST_PERSON, SUBJECTIVE, POLITE_DROP,
     page_title, normalize_ds, ds_to_v3, soften_sentence, clean_item,
     section_head, LABEL, LEAD_TEMPLATES, lead_template, LEAD_BAD_START, REVIEW_KEYS, _josa,
+    formal_ok,
     split_items,
     _subject_of, S_LEAD, S_INFO, S_MERIT, S_REVIEW,
 )
@@ -427,7 +428,7 @@ def _lead3(sents, entry, banned=()):
             continue
         if any(k in f for k in LEAD_SKIP):
             continue
-        if not (20 <= len(f) <= 132):
+        if not (20 <= len(f) <= 132) or not formal_ok(f):
             continue
         cands.append(f)
     first = None
@@ -466,7 +467,7 @@ def _review3(sents, entry, used):
                 f = None
         if not f:
             continue
-        if not (20 <= len(f) <= 118):
+        if not (20 <= len(f) <= 118) or not formal_ok(f):
             continue
         if any(_overlap(f, u, 6) for u in used + out):
             continue

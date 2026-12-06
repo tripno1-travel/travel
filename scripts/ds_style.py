@@ -265,8 +265,19 @@ def nominalize_last(w):
 # 문장 유틸
 # ---------------------------------------------------------------------------
 
+FIX_WORDS = (
+    ("여행집니다", "여행지입니다"),
+    ("여행집니", "여행지입니"),
+    ("여행집다", "여행지다"),
+    ("숙소집니다", "숙소입니다"),
+    ("상품집니다", "상품입니다"),
+)
+
+
 def clean_text(s):
     s = (s or "").replace("\xa0", " ")
+    for a, b in FIX_WORDS:
+        s = s.replace(a, b)
     s = re.sub(r"https?://\S+", " ", s)
     s = re.sub(r"\S+\.(?:com|net|kr)\b\S*", " ", s)
     s = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", " ", s)
@@ -568,15 +579,26 @@ def _josa(word, with_jong, without):
 
 def _soft_to_formal(word):
     """'~답니다/랍니다' → '~습니다/입니다'."""
-    for suf in ("답니다", "랍니다"):
-        if word.endswith(suf):
-            base = word[: -len(suf)]
-            if not base or not _is_hangul(base[-1]):
-                return None
-            d = _dec(base[-1])
-            if d and d[2] == JONG_NIEUN:      # '한' → '하'
-                base = base[:-1] + _comp(d[0], d[1], 0)
-            return _formal_from_stem(base)
+    if word.endswith("답니다"):
+        base = word[:-3]
+        if not base or not _is_hangul(base[-1]):
+            return None
+        d = _dec(base[-1])
+        if d and d[2] == JONG_NIEUN:          # '한' → '하'
+            base = base[:-1] + _comp(d[0], d[1], 0)
+        return _formal_from_stem(base)
+    if word.endswith("랍니다"):
+        base = word[:-3]
+        if not base or not _is_hangul(base[-1]):
+            return None
+        if base in ("있", "없"):
+            return base + "습니다."
+        if base.endswith("하"):
+            return base[:-1] + "합니다."
+        d = _dec(base[-1])
+        if d and d[2] == 0:                   # 받침 없으면 서술격 '~입니다'
+            return base + "입니다."
+        return _formal_from_stem(base)
     return None
 
 
@@ -634,6 +656,19 @@ def strip_connective(s):
             break
         s = t
     return s
+
+
+FORMAL_TAIL = ("습니다", "입니다", "됩니다", "합니다", "드립니다", "십니다", "옵니다", "줍니다",
+               "갑니다", "봅니다", "받습니다", "갖습니다")
+
+
+def formal_ok(sentence):
+    """'~습니다/입니다' 로 끝나는 문장만 도입·후기로 쓴다 (문장 파편 배제)."""
+    s = (sentence or "").strip().rstrip(".!?")
+    if not s:
+        return False
+    last = s.split(" ")[-1]
+    return any(last.endswith(t) for t in FORMAL_TAIL)
 
 
 def clean_item(text, limit=52):
@@ -775,7 +810,7 @@ def _lead3(lead_lines, entry, banned=()):
             continue
         if any(_overlaps(s, b, 6) for b in banned):
             continue
-        if 18 <= len(s) <= 150:
+        if 18 <= len(s) <= 150 and formal_ok(s):
             second = s
             break
 
@@ -837,7 +872,7 @@ def _review3(pool, entry, used=()):
     for s in pool:
         if any(k in s for k in ADVICE_WORDS):
             continue
-        if any(k in s for k in REVIEW_KEYS) and len(s) >= 14:
+        if any(k in s for k in REVIEW_KEYS) and len(s) >= 14 and formal_ok(s):
             if any(_overlaps(s, u, 6) for u in picked + list(used)):
                 continue
             picked.append(s)
@@ -849,7 +884,7 @@ def _review3(pool, entry, used=()):
                 continue
             if any(_overlaps(s, u, 6) for u in picked + list(used)):
                 continue
-            if 16 <= len(s) <= 120:
+            if 16 <= len(s) <= 120 and formal_ok(s):
                 picked.append(s)
             if len(picked) >= 2:
                 break
