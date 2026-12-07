@@ -1027,8 +1027,9 @@ def render_page(entry, date_str):
     if entry["aff"]:
         btns.append(f'<a class="buy" target="_blank" rel="sponsored nofollow noopener" '
                     f'href="{esc(entry["aff"])}">예약하기</a>')
-    btns.append(f'<a class="rev" target="_blank" rel="noopener" '
-                f'href="{esc(entry["url"])}">후기 보러 가기</a>')
+    if entry.get("url"):
+        btns.append(f'<a class="rev" target="_blank" rel="noopener" '
+                    f'href="{esc(entry["url"])}">후기 보러 가기</a>')
     btns_html = '<div class="btns">' + "".join(btns) + "</div>"
 
 
