@@ -103,8 +103,9 @@ POOL_THEMES = (
     ("onsen", ("온천", "노천탕", "스파", "사우나", "족욕")),
     ("ryokan", ("료칸", "온천여관", "다다미")),
 )
-# 그 테마 사진이 아직 없을 때 대신 쓸 테마
-POOL_FALLBACK = {"onsen": ("onsen", "ryokan"), "ryokan": ("ryokan", "onsen")}
+# 테마 사이 대체 없음 — 다른 나라 간판·랜드마크가 찍힌 사진이 국내 글에 걸리지 않게 한다.
+# (필요해지면 {"온천": ("onsen", "ryokan")} 처럼 추가)
+POOL_FALLBACK = {}
 
 # 예나님 지시로 사이트에서 영구 삭제한 글 — 자동 수집이 다시 넣지 않는다.
 REMOVED_SLUGS = {
@@ -730,16 +731,24 @@ def theme_for(title, tags):
     return ""
 
 
-def pool_image(theme, slug):
-    """테마 화보 풀에서 한 장 고른다(글마다 고정, 글끼리는 서로 다르게)."""
+def pool_image(theme, slug, used=()):
+    """테마 화보 풀에서 한 장 고른다.
+
+    대체 테마(온천↔료칸)의 사진까지 합쳐 고르고, 이미 다른 글 카드에 쓴 사진은
+    뒤로 미룬다(같은 화면 중복 방지). 그래도 같으면 slug 해시 순서로 돌린다.
+    """
     if not theme:
         return ""
+    files = []
     for t in POOL_FALLBACK.get(theme, (theme,)):
-        files = sorted(POOL_DIR.glob(f"{t}-*.jpg"))
-        if files:
-            idx = zlib.crc32(str(slug).encode("utf-8")) % len(files)
-            return POOL_URL + files[idx].name
-    return ""
+        files += sorted(POOL_DIR.glob(f"{t}-*.jpg"))
+    if not files:
+        return ""
+    start = zlib.crc32(str(slug).encode("utf-8"))
+    ranked = sorted(
+        enumerate(files),
+        key=lambda kv: ((POOL_URL + kv[1].name) in used, (kv[0] - start) % len(files)))
+    return POOL_URL + ranked[0][1].name
 
 
 def image_size(raw):
@@ -781,13 +790,24 @@ def image_size(raw):
     return 0, 0
 
 
-def product_image(aff_url):
-    """제휴 상품·공식 페이지의 og:image — 가로 800px 이상 가로사진만 쓴다."""
+def product_image(aff_url, title=""):
+    """제휴 상품·공식 페이지의 og:image — 글 제목과 같은 상품일 때만 쓴다.
+
+    아무 제휴 링크나 열어 og:image 를 그대로 쓰면 다른 지역·다른 상품 사진이
+    카드에 걸린다(예: 쿠폰 사이트 배너의 삿포로 사진).
+    그래서 og:title 이 글 제목과 두 단어 이상 겁치고, 가로 800px 이상일 때만 사용한다.
+    """
     if not aff_url or not aff_url.startswith("http"):
         return ""
     try:
         page = decode(http_get(aff_url, timeout=20, retries=1))
     except Exception:  # noqa: BLE001
+        return ""
+    og_titles = re.findall(
+        r'<meta[^>]+(?:property|name)=["\']og:title["\'][^>]+content=["\']([^"\']+)', page, re.I)
+    stem = {w for w in re.split(r"[^가-힣A-Za-z0-9]+", title) if len(w) >= 2}
+    gate = {w for w in re.split(r"[^가-힣A-Za-z0-9]+", " ".join(og_titles)) if len(w) >= 2}
+    if len(stem & gate) < 2:
         return ""
     cands = re.findall(
         r'<meta[^>]+(?:property|name)=["\']og:image["\'][^>]+content=["\']([^"\']+)', page,
@@ -877,19 +897,19 @@ def choose_image(post, images, ty=""):
     return post.get("img") and normalize_img(post["img"]) or ""
 
 
-def finalize_image(post, parsed, aff, title):
+def finalize_image(post, parsed, aff, title, used=()):
     """대표 이미지 확정 — (url, 어떤 규칙으로 골랐는지).
 
     ① 테마 화보 풀 (스키·곤돌라·렌탈·온천·료칸 — 진열대·콜라주·글씨가 없는 화보)
-    ② 제휴 상품·공식 대표 사진 (제휴 링크 og:image, 가로 800px 이상)
+    ② 제휴 상품·공식 대표 사진 (제휴 링크 og:image, 글 제목과 겁치는 상품만)
     ③ 본문 사진 중 깔끔한 실사 (진열대·가격표·지도·캡처·콜라주 배제)
     """
     tags = post.get("tags") or []
     theme = theme_for(title, tags)
-    pool = pool_image(theme, post["n"])
+    pool = pool_image(theme, post["n"], used)
     if pool:
         return pool, f"화보 풀({theme})"
-    prod = product_image(aff)
+    prod = product_image(aff, title)
     if prod:
         return prod, "제휴 상품 사진"
     return choose_image(post, parsed["images"]), "본문 사진"
@@ -1267,7 +1287,7 @@ def sitemap_insert(sitemap_text, slugs, lastmod):
 # ---------------------------------------------------------------------------
 
 
-def build_entry(post):
+def build_entry(post, used=()):
     """RSS 항목 → site 항목 (본문 크롤링 포함)"""
     n = post["n"]
     try:
@@ -1302,7 +1322,7 @@ def build_entry(post):
         return {"skip": "too_short", "title": title, "n": n}
 
     aff = pick_affiliate(parsed["links"])
-    img, img_note = finalize_image(post, parsed, aff, title)
+    img, img_note = finalize_image(post, parsed, aff, title, used)
 
     published = post.get("published")
     date_str = published.strftime("%Y-%m-%d") if published else datetime.now(KST).strftime("%Y-%m-%d")
@@ -1419,11 +1439,12 @@ def main():
 
     added = []
     skipped = []
+    used_imgs = {e.get("img") for e in data[:60] if e.get("img")}
     for post in new_posts:
         if len(added) >= args.limit:
             break
         print(f"- 확인 {post['n']} {post['title'][:50]}")
-        entry = build_entry(post)
+        entry = build_entry(post, used_imgs)
         if entry is None:
             skipped.append((post["n"], "fetch_failed"))
             continue
@@ -1433,6 +1454,7 @@ def main():
             report.append(f"- 제외 · {entry['title'][:70]} ({entry['skip']})")
             continue
         added.append(entry)
+        used_imgs.add(entry["img"])
         print(f"  + 반영: {entry['t'][:44]} [{entry['s']}/{entry['c']}/"
               f"{entry['rg']}/{entry['ci']}] {entry['ty']}")
         print(f"    대표 이미지: {entry.get('_img_note', '')} {entry['img'][:80]}")

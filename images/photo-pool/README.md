@@ -21,7 +21,7 @@
 | `ski` | 스키·스노보드·스키복·리프트권·슬로프·설원 | ski-1 ~ ski-9 |
 | `gondola` | 곤돌라·케이블카·삭도·로프웨이 | gondola-1 ~ gondola-7 |
 | `rental` | 렌탈·장비 대여 | rental-1 ~ rental-3 |
-| `onsen` | 온천·노천탕·스파·사우나·족욕 (없으면 `ryokan`으로 대체) | onsen-1 |
+| `onsen` | 온천·노천탕·스파·사우나·족욕 (없으면 `ryokan`으로 대체) | onsen-1 ~ onsen-3 |
 | `ryokan` | 료칸·온천여관·다다미 (없으면 `onsen`으로 대체) | ryokan-1 |
 
 테마에 없는 글은 ① 제휴 상품·공식 페이지의 `og:image`(가로 800px 이상) →
@@ -54,4 +54,11 @@
 | rental-2 | Unsplash `photo-1553493843-7633abefecb2` |
 | rental-3 | Unsplash `photo-1486684338211-1a7ced564b0d` |
 | onsen-1 | Pexels `photos/10903142` |
+| onsen-2 | Pexels `photos/39443115` (가로 크롭) |
+| onsen-3 | Pexels `photos/18903511` (가로 크롭) |
 | ryokan-1 | Pexels `photos/31046945` (가로 크롭) |
+
+테마 사이 대체는 두지 않았습니다(`POOL_FALLBACK = {}`). 일본 간판·랜드마크가 찍힌 사진이
+국내 온천 글 카드에 걸리지 않게 하려는 것입니다. 테마를 늘릴 때는 그 테마 사진을 먼저 채우고
+`POOL_THEMES`에 키워드를 추가하세요. 같은 테마 안에서는 글마다 다른 사진이 돌아가고,
+앞 60건에서 이미 쓴 사진은 뒤로 미뤄 같은 화면에 같은 사진이 두 번 걸리지 않습니다.
