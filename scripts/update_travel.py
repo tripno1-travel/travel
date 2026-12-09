@@ -20,11 +20,13 @@ import argparse
 import html as html_mod
 import json
 import re
+import struct
 import sys
 import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -74,8 +76,35 @@ NOTICE_PATTERNS = (
     "확인해주세요", "확인해 주세요", "포스텔", "쿠폰 받으러", "최저가로",
     "지금 바로 확인", "예약하러 가기", "할인 쿠폰",
 )
+# 대표로 쓰지 않는 '설명용 이미지' 신호 — 이미지 바로 앞 문단 기준
+# (진열대·가격표·요금표·지도·화면 캡처·2분할 비교 콜라주)
+IMAGE_BLOCK_PATTERNS = NOTICE_PATTERNS + (
+    "진열", "매대", "매장", "쇼핑몰", "가격표", "요금표", "요금 안내", "금액",
+    "할인가", "표로 정리", "정리표", "일정표", "시간표", "노선도", "지도", "약도",
+    "캡처", "화면", "스크린", "앱에서", "예약 화면", "이벤트", "공지", "포스터",
+    "비교표", "체크리스트", "왼쪽", "오른쪽", "전/후", "위 사진", "아래 사진",
+    "아래 표", "표와 같", "한눈에 보", "지도로", "화면을", "캡처한", "진열된",
+)
 # 여러 글에서 반복되는 안내·제휴 카드의 실제 원본 크기
-BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668)}
+BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668),
+                (1200, 1200), (1080, 1080), (1200, 628), (1200, 630), (1200, 675)}
+# 숙소 글에서 대표로 쓰면 좋은 사진 / 피할 사진의 앞 문단 신호
+STAY_GOOD = ("객실", "룸", "침대", "외관", "전경", "로비", "수영장", "테라스", "뷰")
+STAY_BAD = ("음식", "메뉴", "조식", "뷔페", "디저트", "커피", "간판", "주차")
+
+# 테마 화보 풀 — images/photo-pool/<테마>-N.jpg (Unsplash·Pexels License: 상업적 이용 무료)
+# 제목에 아래 말이 있으면 그 테마 화보를 대표로 쓴다(위에서부터 우선).
+POOL_DIR = ROOT / "images" / "photo-pool"
+POOL_URL = SITE + "/images/photo-pool/"
+POOL_THEMES = (
+    ("ski", ("스키", "스노보드", "스키복", "보드복", "리프트권", "슬로프", "설원")),
+    ("gondola", ("곤돌라", "케이블카", "삭도", "로프웨이")),
+    ("rental", ("렌탈", "장비 대여", "장비대여")),
+    ("onsen", ("온천", "노천탕", "스파", "사우나", "족욕")),
+    ("ryokan", ("료칸", "온천여관", "다다미")),
+)
+# 그 테마 사진이 아직 없을 때 대신 쓸 테마
+POOL_FALLBACK = {"onsen": ("onsen", "ryokan"), "ryokan": ("ryokan", "onsen")}
 
 # 예나님 지시로 사이트에서 영구 삭제한 글 — 자동 수집이 다시 넣지 않는다.
 REMOVED_SLUGS = {
@@ -692,23 +721,113 @@ def img_key(url):
     return url.split("pstatic.net/", 1)[-1].split("?")[0]
 
 
-def choose_image(post, images):
-    """대표 이미지: 본문 2~5번째 중 글씨 없는 실사 사진을 고른다.
+def theme_for(title, tags):
+    """글 제목·태그 → 화보 풀 테마 키 (없으면 빈 문자열)."""
+    text = title + " " + " ".join(tags or [])
+    for theme, keys in POOL_THEMES:
+        if any(k in text for k in keys):
+            return theme
+    return ""
 
-    글 제목을 얹은 1번째 카드와 '자세한 정보는 아래 링크' 안내 배너는 대표로 쓰지 않는다.
-    크기·비율로 고르고, 안내 문구가 앞에 붙은 이미지와 반복 배너 크기는 건너뛴다.
-    (예전에는 RSS 썸네일=제목 카드를 그대로 대표로 썼기 때문에 메인 카드에 글씨가 보였다.)
+
+def pool_image(theme, slug):
+    """테마 화보 풀에서 한 장 고른다(글마다 고정, 글끼리는 서로 다르게)."""
+    if not theme:
+        return ""
+    for t in POOL_FALLBACK.get(theme, (theme,)):
+        files = sorted(POOL_DIR.glob(f"{t}-*.jpg"))
+        if files:
+            idx = zlib.crc32(str(slug).encode("utf-8")) % len(files)
+            return POOL_URL + files[idx].name
+    return ""
+
+
+def image_size(raw):
+    """이미지 바이트 → (가로, 세로). JPEG·PNG·WebP 헤더만 읽는다."""
+    try:
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = struct.unpack(">II", raw[16:24])
+            return int(w), int(h)
+        if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            chunk = raw[12:16]
+            if chunk == b"VP8X":
+                w = 1 + int.from_bytes(raw[24:27], "little")
+                h = 1 + int.from_bytes(raw[27:30], "little")
+                return w, h
+            if chunk == b"VP8 ":
+                w = int.from_bytes(raw[26:28], "little") & 0x3FFF
+                h = int.from_bytes(raw[28:30], "little") & 0x3FFF
+                return w, h
+            return 0, 0
+        if raw[:2] == b"\xff\xd8":
+            i = 2
+            while i + 9 < len(raw):
+                if raw[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = raw[i + 1]
+                if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                    i += 2
+                    continue
+                seg = int.from_bytes(raw[i + 2:i + 4], "big")
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                              0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h = int.from_bytes(raw[i + 5:i + 7], "big")
+                    w = int.from_bytes(raw[i + 7:i + 9], "big")
+                    return w, h
+                i += 2 + seg
+    except Exception:  # noqa: BLE001
+        pass
+    return 0, 0
+
+
+def product_image(aff_url):
+    """제휴 상품·공식 페이지의 og:image — 가로 800px 이상 가로사진만 쓴다."""
+    if not aff_url or not aff_url.startswith("http"):
+        return ""
+    try:
+        page = decode(http_get(aff_url, timeout=20, retries=1))
+    except Exception:  # noqa: BLE001
+        return ""
+    cands = re.findall(
+        r'<meta[^>]+(?:property|name)=["\']og:image["\'][^>]+content=["\']([^"\']+)', page,
+        re.I)
+    cands += re.findall(
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:image["\']', page,
+        re.I)
+    for u in cands[:2]:
+        u = html_mod.unescape(u.strip())
+        if not u.startswith("http"):
+            continue
+        try:
+            raw = http_get(u, timeout=20, retries=1)
+        except Exception:  # noqa: BLE001
+            continue
+        w, h = image_size(raw)
+        if w >= 800 and h and 1.1 <= w / h <= 2.2:
+            return u
+    return ""
+
+
+def choose_image(post, images, ty=""):
+    """본문 2~5번째 중 '깔끔한 실사'를 고른다.
+
+    글 제목을 얹은 1번째 카드, 안내·제휴 배너, 진열대·가격표·요금표·지도·화면 캡처·
+    2분할 비교 콜라주(앞 문단에 그런 말이 붙은 이미지)는 대표로 쓰지 않는다.
+    숙소 글은 객실·외관·전경 사진을 우선하고 음식 접사·간판은 뒤로 미룬다.
     """
     def usable(im, idx):
         w, h = im.get("w") or 0, im.get("h") or 0
-        if w < 500:
+        if w < 600:
             return False
         if idx == 0:  # 1번째 = 제목 카드
             return False
         if (w, h) in BANNER_SIZES:
             return False
+        if h and w / h > 2.6:  # 너무 긴 파노라마·여러 장 이어붙인 띠
+            return False
         prev = (im.get("prev") or "")
-        if any(p in prev for p in NOTICE_PATTERNS):
+        if any(p in prev for p in IMAGE_BLOCK_PATTERNS):
             return False
         return True
 
@@ -718,6 +837,7 @@ def choose_image(post, images):
             continue
         w, h = im["w"], im.get("h") or 0
         ar = (w / h) if h else 1.0
+        prev = (im.get("prev") or "")
         score = 0.0
         if w >= 1200:
             score += 4
@@ -733,6 +853,11 @@ def choose_image(post, images):
             score += 1.5
         elif ar > 2.4:
             score -= 1          # 너무 긴 파노라마
+        if ty == "숙소":
+            if any(k in prev for k in STAY_GOOD):
+                score += 2      # 객실·외관·전경 우선
+            if any(k in prev for k in STAY_BAD):
+                score -= 2      # 음식 접사·간판·주차장
         score -= (idx - 1) * 0.5  # 가능하면 도입부 사진
         if score > best_score:
             best, best_score = im, score
@@ -750,6 +875,24 @@ def choose_image(post, images):
     if images:
         return normalize_img(images[0]["src"])
     return post.get("img") and normalize_img(post["img"]) or ""
+
+
+def finalize_image(post, parsed, aff, title):
+    """대표 이미지 확정 — (url, 어떤 규칙으로 골랐는지).
+
+    ① 테마 화보 풀 (스키·곤돌라·렌탈·온천·료칸 — 진열대·콜라주·글씨가 없는 화보)
+    ② 제휴 상품·공식 대표 사진 (제휴 링크 og:image, 가로 800px 이상)
+    ③ 본문 사진 중 깔끔한 실사 (진열대·가격표·지도·캡처·콜라주 배제)
+    """
+    tags = post.get("tags") or []
+    theme = theme_for(title, tags)
+    pool = pool_image(theme, post["n"])
+    if pool:
+        return pool, f"화보 풀({theme})"
+    prod = product_image(aff)
+    if prod:
+        return prod, "제휴 상품 사진"
+    return choose_image(post, parsed["images"]), "본문 사진"
 
 
 # ---------------------------------------------------------------------------
@@ -1158,9 +1301,8 @@ def build_entry(post):
     if len(ds) < 150:
         return {"skip": "too_short", "title": title, "n": n}
 
-    img = choose_image(post, parsed["images"])
-
     aff = pick_affiliate(parsed["links"])
+    img, img_note = finalize_image(post, parsed, aff, title)
 
     published = post.get("published")
     date_str = published.strftime("%Y-%m-%d") if published else datetime.now(KST).strftime("%Y-%m-%d")
@@ -1182,6 +1324,7 @@ def build_entry(post):
         "kw": kw,
         "slug": str(n),
         "_date": date_str,
+        "_img_note": img_note,
     }
     return entry
 
@@ -1292,8 +1435,10 @@ def main():
         added.append(entry)
         print(f"  + 반영: {entry['t'][:44]} [{entry['s']}/{entry['c']}/"
               f"{entry['rg']}/{entry['ci']}] {entry['ty']}")
+        print(f"    대표 이미지: {entry.get('_img_note', '')} {entry['img'][:80]}")
         report.append(f"- 추가 · {entry['t'][:70]} [{entry['c']}/{entry['ci']}/"
-                      f"{entry['ty']}] /p/{entry['slug']}.html")
+                      f"{entry['ty']}] /p/{entry['slug']}.html · 대표 이미지 "
+                      f"{entry.get('_img_note', '')}")
 
     if not added:
         print("여행 글이 없습니다. (변경 없음)")

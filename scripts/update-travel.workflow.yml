@@ -29,6 +29,7 @@ jobs:
           sparse-checkout: |
             p
             scripts
+            images
 
       - name: 파이썬 설정
         uses: actions/setup-python@v5
