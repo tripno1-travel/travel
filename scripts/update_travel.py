@@ -77,6 +77,11 @@ NOTICE_PATTERNS = (
 # 여러 글에서 반복되는 안내·제휴 카드의 실제 원본 크기
 BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668)}
 
+# 예나님 지시로 사이트에서 영구 삭제한 글 — 자동 수집이 다시 넣지 않는다.
+REMOVED_SLUGS = {
+    "224506562287",  # 겨울 거실 단모 러그 카페트 추천 후기 (2026-12-09 삭제)
+}
+
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
       "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
       "Mobile/15E148 Safari/604.1")
@@ -1258,7 +1263,8 @@ def main():
         return 1
 
     new_posts = [p for p in posts
-                 if p["n"] not in known_n and p["url"].split("?")[0] not in known_url]
+                 if p["n"] not in known_n and p["url"].split("?")[0] not in known_url
+                 and str(p["n"]) not in REMOVED_SLUGS]
     new_posts.sort(key=lambda p: p["n"], reverse=True)
     print(f"미반영 글 {len(new_posts)}건: "
           + ", ".join(str(p['n']) for p in new_posts[:10]))
