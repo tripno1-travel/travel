@@ -21,8 +21,8 @@
 | `ski` | 스키·스노보드·스키복·리프트권·슬로프·설원 | ski-1 ~ ski-9 |
 | `gondola` | 곤돌라·케이블카·삭도·로프웨이 | gondola-1 ~ gondola-7 |
 | `rental` | 렌탈·장비 대여 | rental-1 ~ rental-3 |
-| `onsen` | 온천·노천탕·스파·사우나·족욕 (없으면 `ryokan`으로 대체) | onsen-1 ~ onsen-3 |
-| `ryokan` | 료칸·온천여관·다다미 (없으면 `onsen`으로 대체) | ryokan-1 |
+| ~~`onsen`~~ | 2026-12-10 폐지 — 온천·노천탕 글은 글 속 온천 사진을 대표로 씁니다 | `unused/`로 이동 |
+| ~~`ryokan`~~ | 2026-12-10 폐지 | `ryokan-1`만 보관 |
 
 테마에 없는 글은 ① 제휴 상품·공식 페이지의 `og:image`(가로 800px 이상) →
 ② 블로그 본문 사진 중 진열대·가격표·지도·화면 캡처·콜라주를 뺀 실사 순으로 씁니다.
@@ -53,9 +53,9 @@
 | rental-1 | Unsplash `photo-1754583340212-5bddfda09f7e` |
 | rental-2 | Unsplash `photo-1553493843-7633abefecb2` |
 | rental-3 | Unsplash `photo-1486684338211-1a7ced564b0d` |
-| onsen-1 | Pexels `photos/10903142` |
-| onsen-2 | Pexels `photos/39443115` (가로 크롭) |
-| onsen-3 | Pexels `photos/18903511` (가로 크롭) |
+| onsen-1 | Pexels `photos/10903142` (겨울 설경 온천풀) |
+| onsen-snow-hotspring | 이예나님 블로그 글 `224510097298` 본문 사진(눈·김 오르는 노천탕) — 542→1084px 업스케일 |
+| onsen-snow-village | Wikimedia 퍼블릭 도메인 「雪の法師温泉」 (설경 온천 마을) |
 | ryokan-1 | Pexels `photos/31046945` (가로 크롭) |
 
 테마 사이 대체는 두지 않았습니다(`POOL_FALLBACK = {}`). 일본 간판·랜드마크가 찍힌 사진이
