@@ -158,7 +158,7 @@ else{document.getElementById('tier2label').textContent=selT1;t2row.style.display
 var html='';['전체'].concat(TIER2[selT1]).forEach(function(c){var n=c=='전체'?C.tier1[selT1]:(C.tier2[selT1][c]||0);if(c!='전체'&&!n)return;var on=(c=='전체'&&selT2==null)||(c!='전체'&&selT2==c);html+='<button class="pill'+(on?' on':'')+'" onclick="selT2Fn(\''+c+'\')">'+c+'<small>'+n+'</small></button>'});
 document.getElementById('tier2').innerHTML=html}
 applyFilter()}
-function selCatFn(t){selCat=t;applyFilter()}
+function selCatFn(t){selCat=t;renderHome()}
 function selT1Fn(t){selT1=t;selT2=null;renderHome()}
 function selT2Fn(c){selT2=(c=='전체'?null:c);applyFilter()}
 function applyFilter(){var list=D.filter(isMain);
