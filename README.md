@@ -28,6 +28,13 @@ python3 scripts/rebuild_pages.py --check    # 구형 문구·누락 페이지 �
 python3 scripts/fetch_blocks.py {slug} ...  # 원문 분석용 blocks 임시 저장(.cache_blocks/)
 ```
 
+## SNS 번호 (SNS 핫플)
+
+인스타·스레드에 소개하는 글만 `scripts/sns_numbers.json` 에 `1`부터 번호를 적고,
+`update_travel.py`·`rebuild_pages.py` 가 그 번호를 `data.json` 의 `insta_no` 로 다시 붙입니다.
+`index.html` 의 카테고리 탭 `SNS 핫플`(코드의 `SNS_CAT` 한 곳)은 `insta_no` 가 있는 글만 번호 순으로 보여주고,
+검색창에 `1번` 또는 `1` 을 넣어도 그 글이 맨 앞에 나옵니다. 카테고리 이름을 바꿀 때는 `SNS_CAT` 만 고칩니다.
+
 ## 보존 항목
 
 사이드바 4단, 실사 썸네일(no-referrer 3단 폴백), 애드센스(`ca-pub-7295173736023787`),

@@ -121,9 +121,10 @@ UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
 DATA_PATH = ROOT / "data.json"
 SITEMAP_PATH = ROOT / "sitemap.xml"
 P_DIR = ROOT / "p"
+SNS_PATH = ROOT / "scripts" / "sns_numbers.json"
 
 KEY_ORDER = ["t", "s", "c", "rg", "ci", "ty", "aff", "img", "url",
-             "n", "gm", "vt", "ds", "kw", "slug"]
+             "n", "gm", "vt", "insta_no", "ds", "kw", "slug"]
 
 # ---------------------------------------------------------------------------
 # 네트워크
@@ -1021,6 +1022,7 @@ PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Ma
             ".summary h2{font-size:17px;margin:0 0 10px}.summary dl{display:grid;grid-template-columns:74px 1fr;gap:9px 14px;margin:0}"
             ".summary dt{color:#0e7c86;font-weight:800;font-size:14px;line-height:1.55}.summary dd{margin:0;font-size:15px;line-height:1.6;color:#33404f}"
             ".hero-t{padding:22px;text-shadow:0 1px 8px rgba(0,0,0,.35)}"
+            ".sns-hint{margin:8px 0 0;color:#7a8699;font-size:13.5px;line-height:1.6}.sns-hint b{color:#ff4d3d}"
             ".desc .tee-cta{margin:6px 0 0;font-size:15.5px;line-height:1.7;color:#33404f}"
             ".desc .tee-cta a{color:#02a05a;font-weight:800;text-decoration:none}"
             ".side{width:300px;flex:0 0 300px;position:sticky;top:20px;align-self:flex-start;display:flex;flex-direction:column;gap:12px}"
@@ -1181,6 +1183,12 @@ def render_page(entry, date_str):
              {"@type": "ListItem", "position": 3, "name": t, "item": url}]},
     ]
 
+    sns_no = entry.get("insta_no")
+    sns_badge = f'<span class="no-badge">{int(sns_no)}번</span>' if sns_no not in (None, "") else ""
+    sns_hint = (f'<p class="sns-hint">인스타·스레드에 소개하는 글을 <b>{int(sns_no)}번</b>으로 정리했습니다. '
+                f'사이트 검색창에 {int(sns_no)}번을 넣어도 바로 찾을 수 있습니다.</p>'
+                if sns_badge else "")
+
     hero_img = ""
     if img:
         hero_img = (f'<img src="{esc(img)}" data-fb="{esc(thumb_fallback(img))}" '
@@ -1228,7 +1236,8 @@ def render_page(entry, date_str):
         '<div class="layout"><main class="main"><div class="hero">'
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
-        f'<div class="meta">{esc(place)} · {esc(entry["ty"])}</div>'
+        f'<div class="meta">{sns_badge}{esc(place)} · {esc(entry["ty"])}</div>'
+        + sns_hint
         + btns_html
         + '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
         + btns_html
@@ -1249,20 +1258,58 @@ def load_data():
         return json.load(f)
 
 
-def prepend_data(new_entries):
-    """기존 data.json 텍스트는 그대로 두고, 새 항목만 배열 맨 앞에 끼워 넣는다."""
-    raw = DATA_PATH.read_text(encoding="utf-8")
-    body = raw.strip()
-    if not (body.startswith("[") and body.endswith("]")):
-        raise RuntimeError("data.json 형식이 예상과 다릅니다")
-    inner = body[1:-1].strip()
-    new_text = ",".join(
-        json.dumps({k: e[k] for k in KEY_ORDER if k in e}, ensure_ascii=False,
-                   separators=(",", ":")) for e in new_entries)
-    out = "[" + new_text + ("," + inner if inner else "") + "]"
-    parsed = json.loads(out)
-    DATA_PATH.write_text(out, encoding="utf-8")
-    return len(parsed)
+def load_sns_numbers():
+    """SNS 번호 원본(scripts/sns_numbers.json).
+
+    인스타·스레드에 올린 글만 1번부터 매기는 번호로, {글번호(slug): 번호} 형태다.
+    사이트의 'SNS 핫플' 카테고리와 번호 검색(1번)은 data.json 의 insta_no 하나만 보므로,
+    수집·재생성으로 data.json 이 다시 쓰여도 이 파일에서 번호를 되살린다.
+    """
+    try:
+        with open(SNS_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+    table = raw.get("numbers", raw) if isinstance(raw, dict) else {}
+    out = {}
+    for slug, no in (table or {}).items():
+        try:
+            out[str(slug).strip()] = int(no)
+        except (TypeError, ValueError):
+            continue
+    return dict(sorted(out.items(), key=lambda kv: (kv[1], kv[0])))
+
+
+def apply_sns_numbers(data):
+    """data.json 항목에 SNS 번호(insta_no)를 다시 붙인다. 바뀐 (slug, 번호) 목록을 돌려준다."""
+    numbers = load_sns_numbers()
+    by_slug = {str(e.get("slug")): e for e in data}
+    fixed = []
+    for slug, no in numbers.items():
+        entry = by_slug.get(slug)
+        if entry is None or entry.get("insta_no") == no:
+            continue
+        entry["insta_no"] = no
+        fixed.append((slug, no))
+    return fixed
+
+
+def write_data(rows):
+    """data.json 전체를 다시 쓴다.
+
+    KEY_ORDER 순서로 쓰고, 그 밖의 필드(insta_no·sh 등 자동 수집기가 모르는 값)는
+    값과 순서를 그대로 살려 뒤에 붙인다. SNS 번호처럼 손으로 넣은 데이터가
+    수집 과정에서 지워지지 않게 하는 지점이므로 필드를 버리지 않는다.
+    """
+    out = []
+    for e in rows:
+        # 필드 순서와 값은 그대로 둔다(기존 항목 서식을 건드리지 않고, 새 항목은
+        # build_entry 가 KEY_ORDER 순서로 만들어 준다). 밑줄로 시작하는 임시 값만 뺀다.
+        out.append({k: v for k, v in e.items() if not k.startswith("_")})
+    text = "[" + ",".join(json.dumps(r, ensure_ascii=False, separators=(",", ":"))
+                          for r in out) + "]"
+    DATA_PATH.write_text(text, encoding="utf-8")
+    return len(out)
 
 
 def sitemap_insert(sitemap_text, slugs, lastmod):
@@ -1378,6 +1425,9 @@ def main():
 
     report = []
     data = load_data()
+    sns_fixed = apply_sns_numbers(data)
+    if sns_fixed:
+        print("SNS 번호 복원: " + ", ".join(f"{s}→{n}번" for s, n in sns_fixed))
     known_n = {e.get("n") for e in data if e.get("n")}
     known_url = {e.get("url", "").split("?")[0] for e in data if e.get("url")}
     print(f"현재 글 {len(data)}건")
@@ -1397,6 +1447,15 @@ def main():
                 stale.append(path.name)
         print(f"data {len(data)}건 / slug {len(slugs)} / 페이지 누락 {len(missing)} / "
               f"사이트맵 누락 {len(no_sitemap)} / 구형 템플릿 {len(stale)}")
+        numbers = load_sns_numbers()
+        by_slug = {str(e.get("slug")): e for e in data}
+        sns_no_entry = [s for s in numbers if s not in by_slug]
+        sns_unapplied = [s for s, n in numbers.items()
+                         if s in by_slug and by_slug[s].get("insta_no") != n]
+        print(f"SNS 번호 {len(numbers)}건 / 글 없음 {len(sns_no_entry)} / "
+              f"번호 미반영 {len(sns_unapplied)}")
+        for s in sns_unapplied[:10]:
+            print("  번호 미반영:", s)
         for s in stale[:10]:
             print("  구형 템플릿:", s)
         for s in missing[:10]:
@@ -1435,6 +1494,9 @@ def main():
           + ", ".join(str(p['n']) for p in new_posts[:10]))
 
     if not new_posts:
+        if sns_fixed and not args.dry_run:
+            write_data(data)
+            print(f"SNS 번호만 반영: {len(data)}건")
         print("추가할 글이 없습니다. (변경 없음)")
         write_report(args.report, data, [], [])
         return 0
@@ -1465,6 +1527,9 @@ def main():
                       f"{entry.get('_img_note', '')}")
 
     if not added:
+        if sns_fixed and not args.dry_run:
+            write_data(data)
+            print(f"SNS 번호만 반영: {len(data)}건")
         print("여행 글이 없습니다. (변경 없음)")
         write_report(args.report, data, [], report)
         return 0
@@ -1496,7 +1561,7 @@ def main():
         path.write_text(render_page(e, e["_date"]), encoding="utf-8")
         created.append(path.name)
 
-    dump_n = prepend_data(new_entries)
+    dump_n = write_data(merged)
     if sitemap_count:
         SITEMAP_PATH.write_text(sitemap_new, encoding="utf-8")
     if dump_n != len(data) + len(new_entries):

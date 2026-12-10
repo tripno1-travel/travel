@@ -111,6 +111,10 @@ def main():
 
     changed_ds = normalize_data(data)
     print(f"ds 정규화·수작업 원고 적용: {changed_ds}건")
+    # SNS 번호(insta_no)는 scripts/sns_numbers.json 이 원본이다 — 전체 재작성 때도 다시 붙인다.
+    sns_fixed = ut.apply_sns_numbers(data)
+    if sns_fixed:
+        print("SNS 번호 복원: " + ", ".join(f"{s}→{n}번" for s, n in sns_fixed))
 
     rendered, seen = {}, set()
     for e in data:
