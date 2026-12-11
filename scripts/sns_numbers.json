@@ -1,6 +1,9 @@
 {
   "_note": "인스타·스레드에 올린 글만 1번부터 매기는 번호의 원본입니다. numbers의 {블로그 글번호(slug): 번호} 형태로 적으면 update_travel.py(매일 자동 수집)와 rebuild_pages.py가 data.json의 insta_no로 다시 반영합니다. index.html의 'SNS 핫플' 탭과 번호 검색(1번, 1)이 이 번호를 씁니다. 카테고리 이름을 바꿀 때는 index.html의 SNS_CAT 한 곳만 고치면 됩니다.",
   "numbers": {
-    "224465093505": 1
+    "224465093505": 1,
+    "gm62": 62,
+    "gm63": 63,
+    "gm64": 64
   }
 }
