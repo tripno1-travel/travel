@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://trip.infotoday.kr/</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-13</lastmod>
   </url>
   <url>
     <loc>https://trip.infotoday.kr/p/gm62.html</loc>
@@ -5095,5 +5095,13 @@
   <url>
     <loc>https://trip.infotoday.kr/p/onsen15.html</loc>
     <lastmod>2026-12-08</lastmod>
+  </url>
+  <url>
+    <loc>https://trip.infotoday.kr/privacy.html</loc>
+    <lastmod>2026-12-13</lastmod>
+  </url>
+  <url>
+    <loc>https://trip.infotoday.kr/terms.html</loc>
+    <lastmod>2026-12-13</lastmod>
   </url>
 </urlset>

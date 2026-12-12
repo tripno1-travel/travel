@@ -123,7 +123,7 @@ SITEMAP_PATH = ROOT / "sitemap.xml"
 P_DIR = ROOT / "p"
 SNS_PATH = ROOT / "scripts" / "sns_numbers.json"
 
-KEY_ORDER = ["t", "s", "c", "rg", "ci", "ty", "aff", "img", "url",
+KEY_ORDER = ["t", "s", "c", "rg", "ci", "ty", "aff", "img", "timg", "url",
              "n", "gm", "vt", "insta_no", "ds", "kw", "slug"]
 
 # ---------------------------------------------------------------------------
@@ -1047,7 +1047,9 @@ PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Ma
             ".affb b{display:block;font-size:14px;color:#1f2733;font-weight:800}"
             ".affb small{display:block;margin-top:2px;font-size:12px;color:#7a8699}"
             ".affb .go{font-size:12px;color:#0e7c86;font-weight:800;flex-shrink:0}"
-            "@media(max-width:860px){.layout{flex-direction:column;gap:0}.side{position:static;width:100%;flex:auto;margin-top:26px}.sbx li a img{width:56px;height:56px;flex:0 0 56px}.main{width:100%}}")
+            "@media(max-width:860px){.layout{flex-direction:column;gap:0}.side{position:static;width:100%;flex:auto;margin-top:26px}.sbx li a img{width:56px;height:56px;flex:0 0 56px}.main{width:100%}}"
+            ".aff-note{margin:0 0 8px;text-align:right;font-size:11px;line-height:1.4;color:#9aa7b5;letter-spacing:-.1px}"
+            "footer .fl{margin-top:7px;display:flex;gap:7px;justify-content:center;align-items:center}footer .fl a{color:#9aa7b5;text-decoration:none;font-weight:700}footer .fl a:hover{color:#0e7c86}")
 
 
 def esc(text):
@@ -1086,10 +1088,12 @@ def sidebar_html():
             e = by_slug.get(slug)
             if not e:
                 continue
-            img = e.get("img", "")
-            im = ('<img src="' + esc(img) + '" alt="' + esc(e.get("ci", "")) +
-                  '" loading="lazy" referrerpolicy="no-referrer" '
-                  'onerror="this.remove()">') if img else ""
+            img = e.get("timg") or e.get("img", "")
+            full = e.get("img", "")
+            im = ('<img src="' + esc(img) + '" data-full="' + esc(full) + '" alt="' +
+                  esc(e.get("ci", "")) + '" loading="lazy" referrerpolicy="no-referrer" '
+                  'onerror="var f=this.getAttribute(\'data-full\');'
+                  'if(f&&this.getAttribute(\'src\')!==f){this.src=f}else{this.remove()}">') if img else ""
             items.append('<li><a href="/p/' + slug + '.html">' + im +
                          '<span>' + esc(e.get("t", "")) + '</span></a></li>')
         parts.append('<div class="sbx"><h3>' + esc(title) + '</h3><ol>' +
@@ -1225,6 +1229,10 @@ def render_page(entry, date_str):
         f'<meta property="og:description" content="{esc(desc)}">'
         f'<meta property="og:image" content="{esc(img)}">'
         f'<meta property="og:url" content="{url}">'
+        '<meta name="twitter:card" content="summary_large_image">'
+        f'<meta name="twitter:title" content="{esc(t)}">'
+        f'<meta name="twitter:description" content="{esc(desc)}">'
+        f'<meta name="twitter:image" content="{esc(img)}">'
         '<script type="application/ld+json">'
         + json.dumps(ld, ensure_ascii=False, separators=(",", ":"))
         + "</script>"
@@ -1233,7 +1241,9 @@ def render_page(entry, date_str):
         '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?'
         f'client={ADSENSE}" crossorigin="anonymous"></script></head>'
         '<body><div class="top"><a href="/">← 인포투데이 트래블 목록으로</a></div>'
-        '<div class="layout"><main class="main"><div class="hero">'
+        '<div class="layout"><main class="main">'
+        '<div class="aff-note">광고 · 제휴 활동으로 소정의 수수료를 받습니다</div>'
+        '<div class="hero">'
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
         f'<div class="meta">{sns_badge}{esc(place)} · {esc(entry["ty"])}</div>'
@@ -1243,7 +1253,9 @@ def render_page(entry, date_str):
         + btns_html
         + '<a class="back2" href="/">← 목록으로 돌아가기</a></main>'
         + sidebar_html() + "</div>"
-        f"<footer>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지입니다</footer>"
+        f"<footer><span>{BRAND} — 숙소·투어·여행지를 지역별로 정리한 페이지입니다</span>"
+        '<nav class="fl"><a href="/privacy.html">개인정보처리방침</a><span>·</span>'
+        '<a href="/terms.html">이용약관</a></nav></footer>'
         "</body></html>"
     )
 
@@ -1373,6 +1385,14 @@ def build_entry(post, used=()):
     aff = pick_affiliate(parsed["links"])
     img, img_note = finalize_image(post, parsed, aff, title, used)
 
+    # 목록 카드용 600px WebP 썸네일(scripts/thumbs.py). 실패하면 카드는 원본 img 로 표시된다.
+    timg = ""
+    try:
+        import thumbs as _thumbs
+        timg = _thumbs.build_thumb(str(n), img)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ! 썸네일 생성 건너뜀 {n}: {exc}")
+
     published = post.get("published")
     date_str = published.strftime("%Y-%m-%d") if published else datetime.now(KST).strftime("%Y-%m-%d")
 
@@ -1385,6 +1405,7 @@ def build_entry(post, used=()):
         "ty": ty,
         "aff": aff,
         "img": img,
+        "timg": timg,
         "url": post["url"],
         "n": n,
         "gm": 0,
