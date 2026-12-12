@@ -1244,8 +1244,9 @@ def render_page(entry, date_str):
         f'client={ADSENSE}" crossorigin="anonymous"></script></head>'
         '<body><div class="top"><a href="/">← 인포투데이 트래블 목록으로</a></div>'
         '<div class="layout"><main class="main">'
-        '<div class="aff-note">광고 · 제휴 활동으로 소정의 수수료를 받습니다</div>'
-        '<div class="hero">'
+        + ('<div class="aff-note">광고 · 제휴 활동으로 소정의 수수료를 받습니다</div>'
+           if entry.get("aff") else "")
+        + '<div class="hero">'
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
         f'<div class="meta">{sns_badge}{esc(place)} · {esc(entry["ty"])}</div>'
