@@ -1591,8 +1591,15 @@ def main():
     if dump_n != len(data) + len(new_entries):
         print(f"! data.json 건수 불일치: {dump_n} (예상 {len(data) + len(new_entries)})")
 
+    # 3) 내부 링크 구조·RSS 갱신 (관련 글 8개 · 지역/카테고리 허브 · /all.html · /rss.xml)
+    try:
+        import hubs_related
+        hubs_related.refresh(verbose=True, only=created)
+    except Exception as exc:  # noqa: BLE001
+        print(f"! 허브·RSS 갱신 실패: {exc}")
+
     # CI(GitHub Actions)에서는 새 글 썸네일도 같은 커밋에 실리도록 먼저 스테이징한다.
-    # (워크플로가 `git add data.json p/ sitemap.xml` 만 하므로, 썸네일은 스크립트가 직접 올린다)
+    # (워크플로가 `git add data.json p/ sitemap.xml` 만 하므로, 썸네일·허브·RSS는 스크립트가 직접 올린다)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         try:
             import thumbs as _thumbs
@@ -1602,16 +1609,21 @@ def main():
                 print(f"썸네일 {len(_thumbs.CREATED)}건 스테이징")
         except Exception as exc:  # noqa: BLE001
             print(f"! 썸네일 스테이징 건너뜀: {exc}")
+        # rss.xml·지역/카테고리 허브·전체 목록·홈 링크도 같은 커밋에 실린다.
+        extra = ["rss.xml", "all.html", "index.html", "area", "theme"]
+        try:
+            res = subprocess.run(["git", "add", "--", *extra], cwd=str(ROOT),
+                                 check=False, capture_output=True, text=True)
+            if res.returncode == 0:
+                print("RSS·허브 파일 스테이징")
+            else:
+                print(f"! RSS·허브 스테이징 실패: {(res.stderr or '').strip()[:200]}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"! RSS·허브 스테이징 건너뜀: {exc}")
 
     print(f"완료: 글 {dump_n}건( +{len(new_entries)} ), "
           f"페이지 {len(created)}건, 사이트맵 {sitemap_count}건")
 
-    # 3) 내부 링크 구조·RSS 갱신 (관련 글 8개 · 지역/카테고리 허브 · /all.html · /rss.xml)
-    try:
-        import hubs_related
-        hubs_related.refresh(verbose=True, only=created)
-    except Exception as exc:  # noqa: BLE001
-        print(f"! 허브·RSS 갱신 실패: {exc}")
 
     write_report(args.report, data, new_entries, report)
     return 0
