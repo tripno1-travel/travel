@@ -19,7 +19,9 @@ trip.infotoday.kr (tripno1-travel/travel) 증분 업데이트 스크립트
 import argparse
 import html as html_mod
 import json
+import os
 import re
+import subprocess
 import struct
 import sys
 import time
@@ -1587,6 +1589,18 @@ def main():
         SITEMAP_PATH.write_text(sitemap_new, encoding="utf-8")
     if dump_n != len(data) + len(new_entries):
         print(f"! data.json 건수 불일치: {dump_n} (예상 {len(data) + len(new_entries)})")
+
+    # CI(GitHub Actions)에서는 새 글 썸네일도 같은 커밋에 실리도록 먼저 스테이징한다.
+    # (워크플로가 `git add data.json p/ sitemap.xml` 만 하므로, 썸네일은 스크립트가 직접 올린다)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        try:
+            import thumbs as _thumbs
+            if _thumbs.CREATED:
+                subprocess.run(["git", "add", "--", "images/thumbs"], cwd=str(ROOT),
+                               check=False, capture_output=True)
+                print(f"썸네일 {len(_thumbs.CREATED)}건 스테이징")
+        except Exception as exc:  # noqa: BLE001
+            print(f"! 썸네일 스테이징 건너뜀: {exc}")
 
     print(f"완료: 글 {dump_n}건( +{len(new_entries)} ), "
           f"페이지 {len(created)}건, 사이트맵 {sitemap_count}건")

@@ -41,6 +41,7 @@ THUMB_DIR = ROOT / "images" / "thumbs"
 SITE = "https://trip.infotoday.kr"
 THUMB_W = 600
 QUALITY = 72
+CREATED = []  # 이번 실행에서 실제로 만든 썸네일 경로(update_travel.py 가 git add 판단에 쓴다)
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 
@@ -134,6 +135,7 @@ def build_thumb(slug, img, force=False, quiet=True):
         tmp = out.with_suffix(".webp.part")
         im.save(tmp, "WEBP", quality=QUALITY, method=5)
         os.replace(tmp, out)
+        CREATED.append(str(out))
         if not quiet:
             print(f"  {slug} {len(raw)//1024}KB → {out.stat().st_size//1024}KB {im.size}")
         return rel
