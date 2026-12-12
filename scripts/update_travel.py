@@ -1459,7 +1459,8 @@ def stage_ci_extras():
             print(f"썸네일 {len(_thumbs.CREATED)}건 스테이징")
     except Exception as exc:  # noqa: BLE001
         print(f"! 썸네일 스테이징 건너뜀: {exc}")
-    extra = ["rss.xml", "all.html", "index.html", "area", "theme"]
+    extra = [rel for rel in ("rss.xml", "all.html", "index.html", "area", "theme")
+             if (ROOT / rel).exists()]
     try:
         res = subprocess.run(["git", "add", "--sparse", "--", *extra], cwd=str(ROOT),
                              check=False, capture_output=True, text=True)
