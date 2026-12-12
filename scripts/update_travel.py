@@ -1605,6 +1605,14 @@ def main():
 
     print(f"완료: 글 {dump_n}건( +{len(new_entries)} ), "
           f"페이지 {len(created)}건, 사이트맵 {sitemap_count}건")
+
+    # 3) 내부 링크 구조·RSS 갱신 (관련 글 8개 · 지역/카테고리 허브 · /all.html · /rss.xml)
+    try:
+        import hubs_related
+        hubs_related.refresh(verbose=True, only=created)
+    except Exception as exc:  # noqa: BLE001
+        print(f"! 허브·RSS 갱신 실패: {exc}")
+
     write_report(args.report, data, new_entries, report)
     return 0
 

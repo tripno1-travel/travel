@@ -139,6 +139,12 @@ def main():
     print(f"완료: 페이지 {len(rendered)}건 중 {changed}건 갱신, data.json {len(data)}건")
     hits = scan_old()
     print(f"구형 문구 남은 페이지 {len(hits)}")
+    # 전체 재생성 뒤에도 상세 페이지 관련 글·지역/카테고리 허브·RSS를 다시 붙인다.
+    try:
+        import hubs_related
+        hubs_related.refresh(verbose=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"! 허브·RSS 갱신 실패: {exc}")
     return 0 if not hits else 1
 
 
