@@ -681,7 +681,15 @@ def patch_pages(rows, verbose=True, only=None):
     by_slug = {e["slug"]: e for e in rows}
     changed = 0
     checked = 0
-    targets = [P_DIR / f"{s}.html" for s in only] if only else sorted(P_DIR.glob("*.html"))
+    targets = []
+    if only:
+        for s in only:
+            name = str(s)
+            if name.endswith(".html"):
+                name = name[:-5]
+            targets.append(P_DIR / f"{name}.html")
+    else:
+        targets = sorted(P_DIR.glob("*.html"))
     for path in targets:
         if not path.exists():
             continue
