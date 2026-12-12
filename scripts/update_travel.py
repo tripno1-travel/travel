@@ -87,6 +87,11 @@ IMAGE_BLOCK_PATTERNS = NOTICE_PATTERNS + (
     "비교표", "체크리스트", "왼쪽", "오른쪽", "전/후", "위 사진", "아래 사진",
     "아래 표", "표와 같", "한눈에 보", "지도로", "화면을", "캡처한", "진열된",
 )
+# 파일명에 이런 말이 들어간 이미지는 대표로 쓰지 않는다(쿠폰 스티커·안내 카드)
+THUMB_BAD_NAME = (
+    "vevent", "제목_없는", "제목없는", "링크_안내", "쿠폰", "coupon", "할인", "배너",
+    "banner", "이벤트", "카드뉴스", "파트너스", "로고", "logo", "프로필",
+)
 # 여러 글에서 반복되는 안내·제휴 카드의 실제 원본 크기
 BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668),
                 (1200, 1200), (1080, 1080), (1200, 628), (1200, 630), (1200, 675)}
@@ -295,7 +300,8 @@ TYPE_STAY = ["숙소", "호텔", "리조트", "료칸", "펜션", "풀빌라", "
              "한옥스테이", "독채"]
 TYPE_SPOT = ["축제", "명소", "일루미네이션", "벚꽃", "단풍", "불꽃",
              "야경", "가볼만한 곳", "관광지", "랜드마크", "전망대", "해수욕장",
-             "해변", "수족관", "테마파크", "공원"]
+             "해변", "수족관", "테마파크", "공원", "여행지", "여행 코스", "당일치기",
+             "나들이", "트레킹"]
 
 
 def _has_anchor(text):
@@ -840,16 +846,31 @@ def choose_image(post, images, ty=""):
     글 제목을 얹은 1번째 카드, 안내·제휴 배너, 진열대·가격표·요금표·지도·화면 캡처·
     2분할 비교 콜라주(앞 문단에 그런 말이 붙은 이미지)는 대표로 쓰지 않는다.
     숙소 글은 객실·외관·전경 사진을 우선하고 음식 접사·간판은 뒤로 미룬다.
+
+    예나님 지시(2026-12-12): 썸네일은 **쿠폰 스티커·글씨 카드가 아닌 숙소/현장 실사**.
+    블로그 본문 사진은 500px 안팎으로 작은 경우가 많아, 크기 미달로 전부치고
+    마지막 폴백에서 배너(링크 안내·쿠폰)가 잡히던 문제가 있었다. 폴백까지 같은
+    배제 규칙을 적용하고, 파일명에 쿠폰·링크·이벤트가 들어간 이미지는 늘 뺀다.
     """
-    def usable(im, idx):
+    def bad_name(im):
+        name = urllib_unquote(im.get("src") or "").lower()
+        if any(k in name for k in THUMB_BAD_NAME):
+            return True
+        return False
+
+    def usable(im, idx, min_w=400):
         w, h = im.get("w") or 0, im.get("h") or 0
-        if w < 600:
+        if w < min_w:
             return False
         if idx == 0:  # 1번째 = 제목 카드
             return False
         if (w, h) in BANNER_SIZES:
             return False
         if h and w / h > 2.6:  # 너무 긴 파노라마·여러 장 이어붙인 띠
+            return False
+        if h and w / h < 0.6:  # 세로로 긴 카드뉴스
+            return False
+        if bad_name(im):
             return False
         prev = (im.get("prev") or "")
         if any(p in prev for p in IMAGE_BLOCK_PATTERNS):
@@ -889,14 +910,12 @@ def choose_image(post, images, ty=""):
     if best:
         return normalize_img(best["src"])
 
-    for im in images:
-        src = im["src"]
-        if "blogfiles.pstatic.net" in src and (im.get("w") or 0) >= 600:
-            return normalize_img(src)
-    for im in images:
-        src = im["src"]
-        if "blogfiles.pstatic.net" in src and (im.get("w") or 0) >= 400:
-            return normalize_img(src)
+    # 폴백도 배너·카드·쿠폰 스티커를 뺀 본문 사진에서만 고른다 (2026-12-12)
+    for min_w in (600, 400):
+        for idx, im in enumerate(images):
+            if not usable(im, idx, min_w=min_w):
+                continue
+            return normalize_img(im["src"])
     if images:
         return normalize_img(images[0]["src"])
     return post.get("img") and normalize_img(post["img"]) or ""
@@ -1379,6 +1398,11 @@ def build_entry(post, used=()):
 
     meta = infer_meta(title, tags, body_head)
     ty = infer_type(title, tags, body_head)
+    # 예나님 지시(2026-12-12): 새 글은 숙소·투어·축제(명소)만 받는다.
+    # 항공 좌석 지정·KTX 지연 보상·카드/마일리지 같은 일반 정보성 글(여행 정보)은 제외.
+    # 이미 올라간 여행 정보 422건은 예나님 결정 전까지 건드리지 않는다(수집만 막음).
+    if ty == "여행 정보":
+        return {"skip": "info_only", "title": title, "n": n}
     kw = infer_keywords(title, tags)
 
     ds = build_ds(blocks, meta, ty, kw, title)
