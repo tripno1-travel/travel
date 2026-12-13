@@ -800,3 +800,17 @@ CURATED.update({
 우치코역은 역무원이 없는 경우가 많아 무인기에서 표를 뽑고 개찰구에 그대로 넣으면 된다는 후기입니다. 개찰구에서 직인이 찍힌 표를 꼭 소지해야 하고, 우치코에서 오즈로 가는 열차가 자주 없어 시간표를 미리 확인해야 한다고 전합니다.""",
     },
 })
+
+# 2026-12-13: BEST/모음글 115건 개편본과 동기화 — 이 글들의 ds 는 data.json 이 정본이다.
+_SYNC_SLUGS = ("224491204787", "224492239366", "224495809732",
+               "224496186022", "224496400017", "224496452272")
+try:
+    import json as _json
+    from pathlib import Path as _Path
+    _rows = {str(_e.get("slug")): _e for _e in _json.loads(
+        (_Path(__file__).resolve().parents[1] / "data.json").read_text(encoding="utf-8"))}
+    for _s in _SYNC_SLUGS:
+        if _s in CURATED and _s in _rows and _rows[_s].get("ds"):
+            CURATED[_s]["ds"] = _rows[_s]["ds"]
+except Exception:  # noqa: BLE001
+    pass
