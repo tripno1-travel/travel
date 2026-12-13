@@ -16,7 +16,9 @@
 """
 
 import argparse
+import hashlib
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +61,47 @@ def normalize_data(data):
             e["ds"] = new_ds
             changed += 1
     return changed
+
+
+def ensure_dates(data, today):
+    """발행일(dp)·수정일(dm)을 채운다.
+
+    - dp: data.json 값 → 네이버 글번호별 원문 발행일(scripts/publish_dates.json)
+          → 지금 페이지에 적힌 datePublished → 오늘
+    - dm: data.json 값 → 지금 페이지에 적힌 dateModified → dp
+    이미 있는 값은 건드리지 않으므로, 빌드를 다시 돌려도 날짜가 오늘로 덮이지 않는다.
+    """
+    filled = 0
+    for e in data:
+        dp = e.get("dp") or ut.publish_date(e) or page_date(e["slug"], "datePublished")
+        if not dp:
+            dp = today
+        if e.get("dp") != dp:
+            e["dp"] = dp
+            filled += 1
+        dm = e.get("dm") or page_date(e["slug"], "dateModified") or dp
+        if e.get("dm") != dm:
+            e["dm"] = dm
+            filled += 1
+    return filled
+
+
+def page_date(slug, field):
+    """지금 저장된 페이지의 JSON-LD 날짜(YYYY-MM-DD). 없으면 None."""
+    path = ut.P_DIR / f"{slug}.html"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r'"%s":"(\d{4}-\d{2}-\d{2})"' % field, text)
+    return m.group(1) if m else None
+
+
+def content_sig(e):
+    """페이지에 실제로 그려지는 값들의 서명. 이 값이 바뀔 때만 dateModified 를 갱신한다."""
+    raw = "\x1f".join(str(e.get(k, "")) for k in
+                       ("t", "ds", "img", "timg", "aff", "ty", "c", "ci", "rg"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def dump_data(data):
@@ -111,18 +154,30 @@ def main():
 
     changed_ds = normalize_data(data)
     print(f"ds 정규화·수작업 원고 적용: {changed_ds}건")
+    # 발행일은 원문 날짜로 보존하고, 수정일은 본문이 실제로 바뀐 글만 오늘로 올린다.
+    date_filled = ensure_dates(data, today)
+    print(f"발행일·수정일 채움: {date_filled}건")
     # SNS 번호(insta_no)는 scripts/sns_numbers.json 이 원본이다 — 전체 재작성 때도 다시 붙인다.
     sns_fixed = ut.apply_sns_numbers(data)
     if sns_fixed:
         print("SNS 번호 복원: " + ", ".join(f"{s}→{n}번" for s, n in sns_fixed))
 
     rendered, seen = {}, set()
+    dm_updated = []
     for e in data:
         slug = str(e["slug"])
         if slug in seen:
             continue
         seen.add(slug)
+        sig = content_sig(e)
+        if e.get("ch") and e["ch"] != sig:
+            if e.get("dm") != today:
+                e["dm"] = today
+                dm_updated.append(slug)
+        e["ch"] = sig
         rendered[slug] = ut.render_page(e, today)
+    if dm_updated:
+        print(f"본문이 바뀌어 수정일 갱신: {len(dm_updated)}건")
 
     if args.dry_run:
         print(f"[dry-run] {len(rendered)}개 페이지 생성 예정, data.json 미기록")

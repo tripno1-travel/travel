@@ -519,7 +519,7 @@ def build_rss(rows, lm, verbose=True):
     prev = None
     first_dt = now
     for idx, e in enumerate(rows[:RSS_LIMIT]):
-        day = lm.get(e["slug"])
+        day = e.get("dp") or lm.get(e["slug"])
         dt = None
         if day:
             try:

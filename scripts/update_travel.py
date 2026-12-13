@@ -1179,6 +1179,10 @@ def render_desc(ds, entry):
 
 def render_page(entry, date_str):
     t = entry["t"]
+    # JSON-LD 날짜: 발행일(datePublished)은 원문 발행일을 보존하고,
+    # 수정일(dateModified)은 data.json 의 dm(본문이 바뀐 날)만 쓴다.
+    pub = entry.get("dp") or publish_date(entry) or date_str
+    mod = entry.get("dm") or pub
     lines = [ln.strip() for ln in entry["ds"].split("\n") if ln.strip()]
     lead_line = lines[1] if len(lines) > 1 else (lines[0] if lines else t)
     lead_sents = split_sentences(lead_line)
@@ -1196,7 +1200,7 @@ def render_page(entry, date_str):
          "headline": t, "description": desc,
          "author": {"@type": "Organization", "name": BRAND, "url": SITE + "/"},
          "publisher": {"@type": "Organization", "name": BRAND, "url": SITE + "/"},
-         "datePublished": date_str, "dateModified": date_str,
+         "datePublished": pub, "dateModified": mod,
          "mainEntityOfPage": {"@type": "WebPage", "@id": url},
          "image": img},
         {"@context": "https://schema.org", "@type": "BreadcrumbList",
@@ -1290,6 +1294,28 @@ def render_page(entry, date_str):
 def load_data():
     with open(DATA_PATH, encoding="utf-8") as f:
         return json.load(f)
+
+
+# ---------------------------------------------------------------------------
+# 발행일(원문 날짜) — 네이버 글번호 → 최초 발행일
+# ---------------------------------------------------------------------------
+# scripts/publish_dates.json 은 네이버 블로그 글 목록(PostTitleListAsync)에서 받은
+# 글번호별 addDate 다. data.json 에 dp 가 없는 예전 항목도 원래 발행일로 되살린다.
+_PUB_DATES = None
+
+
+def publish_date(entry):
+    global _PUB_DATES
+    if _PUB_DATES is None:
+        path = Path(__file__).resolve().parent / "publish_dates.json"
+        try:
+            _PUB_DATES = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            _PUB_DATES = {}
+    m = re.search(r"blog\.naver\.com/[^/]+/(\d+)", entry.get("url") or "")
+    if not m:
+        return None
+    return _PUB_DATES.get(m.group(1))
 
 
 def load_sns_numbers():
@@ -1440,6 +1466,8 @@ def build_entry(post, used=()):
         "ds": ds,
         "kw": kw,
         "slug": str(n),
+        "dp": date_str,
+        "dm": date_str,
         "_date": date_str,
         "_img_note": img_note,
     }
