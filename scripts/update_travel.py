@@ -95,6 +95,21 @@ THUMB_BAD_NAME = (
 # 여러 글에서 반복되는 안내·제휴 카드의 실제 원본 크기
 BANNER_SIZES = {(1288, 1221), (1254, 1254), (503, 301), (1272, 999), (926, 668),
                 (1200, 1200), (1080, 1080), (1200, 628), (1200, 630), (1200, 675)}
+# '이 포스팅은 파트너스 일환으로 판매 발생 시 수정의 수수료를 지급받습니다' 고지 배너.
+# 네이버 블로그가 본문 맨 앞에 넣는 카드로, 503x301로 들어온다(2026-12-14 실측).
+# 자동 수집이 이 이미지를 대표로 뽑으면 목록 카드·상세 히어로가 통지문이 된다.
+BANNER_SIZE_PARTNER = {(503, 301)}
+
+
+def is_square_card(w, h, min_w=800):
+    """정사각형(1080x1080) 이미지는 글씨 카드일 가능성이 높다.
+
+    예나님 블로그의 제목·정보 카드는 거의 전부 1080x1080이다(2026-12-14 전수 확인).
+    실사 사진이 정사각형인 경우는 거의 없어, 목록 카드 대표로는 쓰지 않는다.
+    """
+    if not w or not h:
+        return False
+    return w >= min_w and abs(w - h) <= max(3, w * 0.02)
 # 숙소 글에서 대표로 쓰면 좋은 사진 / 피할 사진의 앞 문단 신호
 STAY_GOOD = ("객실", "룸", "침대", "외관", "전경", "로비", "수영장", "테라스", "뷰")
 STAY_BAD = ("음식", "메뉴", "조식", "뷔페", "디저트", "커피", "간판", "주차")
@@ -367,8 +382,11 @@ REGION_RULES = [
      "rg": "일본", "ci": "가와구치코"},
     {"keys": ["시즈오카", "하코네", "이즈"], "s": "해외", "c": "일본",
      "rg": "일본", "ci": "시즈오카"},
+    # '디즈니랜드'는 도시 이름이 아니라 테마파크 이름이다. 여기에 두면
+    # '홍콩 디즈니랜드'가 일본·도쿄로 분류된다(2026-12-14 발견). 도시 규칙에서 빼고
+    # 아래 '디즈니(도시 없음)' 규칙에서만 일본으로 본다.
     {"keys": ["도쿄", "신주쿠", "시부야", "나리타", "하네다", "우에노",
-              "아사쿠사", "긴자", "오다이바", "디즈니랜드", "디즈니씨",
+              "아사쿠사", "긴자", "오다이바",
               "하라주쿠", "이케부쿠로"], "s": "해외", "c": "일본",
      "rg": "일본", "ci": "도쿄"},
     {"keys": ["오사카", "교토", "나라", "고베", "아라시야마", "유니버설",
@@ -500,6 +518,10 @@ REGION_RULES = [
               "공주", "부여", "서산", "당진", "괴산", "천안", "세종", "음성",
               "진천", "옥천", "영동", "충청", "충북", "충남"],
      "s": "국내", "c": "국내", "rg": "충청", "ci": "충청"},
+    # 도시 이름 없이 '디즈니랜드·디즈니씨'만 있는 제목은 일본(도쿄)으로 본다.
+    # 홍콩·싱가포르처럼 나라 규칙이 먼저 잡히는 글은 그 나라가 이긴다(같은 점수면 앞 규칙).
+    {"keys": ["디즈니랜드", "디즈니씨", "디즈니 씨", "도쿄디즈니"], "s": "해외",
+     "c": "일본", "rg": "일본", "ci": "도쿄"},
 ]
 
 DOMESTIC_CITY = {
@@ -864,7 +886,9 @@ def choose_image(post, images, ty=""):
             return False
         if idx == 0:  # 1번째 = 제목 카드
             return False
-        if (w, h) in BANNER_SIZES:
+        if (w, h) in BANNER_SIZES or (w, h) in BANNER_SIZE_PARTNER:
+            return False
+        if is_square_card(w, h):  # 1080x1080 글씨 카드
             return False
         if h and w / h > 2.6:  # 너무 긴 파노라마·여러 장 이어붙인 띠
             return False
@@ -916,17 +940,19 @@ def choose_image(post, images, ty=""):
             if not usable(im, idx, min_w=min_w):
                 continue
             return normalize_img(im["src"])
-    if images:
-        return normalize_img(images[0]["src"])
-    return post.get("img") and normalize_img(post["img"]) or ""
+    # 여기까지 왔으면 본문에 쓸 만한 실사가 없다. 1번째(제목 카드)·고지 배너로
+    # 되돌아가면 목록 카드가 안내문이 되므로(2026-12-14 롯데월드 사고) 쓰지 않는다.
+    return ""
 
 
 def finalize_image(post, parsed, aff, title, used=()):
     """대표 이미지 확정 — (url, 어떤 규칙으로 골랐는지).
 
-    ① 테마 화보 풀 (스키·곤돌라·렌탈·온천·료칸 — 진열대·콜라주·글씨가 없는 화보)
+    ① 테마 화보 풀 (스키·곤돌라·렌탈 — 진열대·콜라주·글씨가 없는 화보)
     ② 제휴 상품·공식 대표 사진 (제휴 링크 og:image, 글 제목과 겁치는 상품만)
     ③ 본문 사진 중 깔끔한 실사 (진열대·가격표·지도·캡처·콜라주 배제)
+    ④ RSS가 준 대표 이미지 — 단, 고지 배너·정사각 글씨 카드면 버린다
+    ⑤ 그래도 없으면 빈 값 — 카드는 대표 이미지 없이 나오고, 상세는 글자 히어로를 쓴다
     """
     tags = post.get("tags") or []
     theme = theme_for(title, tags)
@@ -936,7 +962,20 @@ def finalize_image(post, parsed, aff, title, used=()):
     prod = product_image(aff, title)
     if prod:
         return prod, "제휴 상품 사진"
-    return choose_image(post, parsed["images"]), "본문 사진"
+    body = choose_image(post, parsed["images"])
+    if body:
+        return body, "본문 사진"
+    rss_img = normalize_img(post.get("img")) if post.get("img") else ""
+    if rss_img:
+        try:
+            w, h = image_size(http_get(rss_img, timeout=20, retries=1))
+        except Exception:  # noqa: BLE001
+            w, h = (0, 0)
+        if (w, h) not in BANNER_SIZES and (w, h) not in BANNER_SIZE_PARTNER \
+                and not is_square_card(w, h) \
+                and not any(k in rss_img.lower() for k in THUMB_BAD_NAME):
+            return rss_img, "RSS 대표 이미지"
+    return "", "실사 없음"
 
 
 # ---------------------------------------------------------------------------
