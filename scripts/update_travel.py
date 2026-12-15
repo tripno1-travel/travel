@@ -1508,7 +1508,6 @@ PAGE_CSS = ("*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'Ma
             ".back2{display:block;text-align:center;margin-top:26px;color:#0e7c86;font-weight:700;text-decoration:none}"
             ".summary{background:#fff;border:1px solid #e3e8ee;border-radius:12px;padding:14px 16px 14px 19px;margin:20px 0;box-shadow:inset 4px 0 0 #0e7c86}.summary h2{font-size:17px;margin:0 0 8px}"
             ".summary ul{margin:0;padding-left:18px}.summary li{margin:0 0 6px;font-size:15px;line-height:1.6;color:#33404f}.summary li b{color:#0e7c86}"
-            ".no-badge{display:inline-block;background:#0e7c86;color:#fff;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:800;margin-right:8px;vertical-align:3px}"
             ".desc h3{font-size:17px;margin:24px 0 10px;padding-left:11px;border-left:4px solid #0e7c86;line-height:1.45;color:#173a5e}"
             ".desc ul.chk{margin:0 0 14px;padding:0;list-style:none}.desc ul.chk li{position:relative;padding-left:24px;margin:0 0 9px}"
             ".desc ul.chk li:before{content:\"\\2713\";position:absolute;left:0;top:0;color:#0e7c86;font-weight:800}"
@@ -1685,10 +1684,10 @@ def render_page(entry, date_str):
     ]
 
     sns_no = entry.get("insta_no")
-    sns_badge = f'<span class="no-badge">{int(sns_no)}번</span>' if sns_no not in (None, "") else ""
+    # 번호는 카드 배지가 아니라 제목(t) 앞에 붙인다 — 상세 페이지에는 안내 문장만 남긴다.
     sns_hint = (f'<p class="sns-hint">인스타·스레드에 소개하는 글을 <b>{int(sns_no)}번</b>으로 정리했습니다. '
                 f'사이트 검색창에 {int(sns_no)}번을 넣어도 바로 찾을 수 있습니다.</p>'
-                if sns_badge else "")
+                if sns_no not in (None, "") else "")
 
     hero_img = ""
     if img:
@@ -1744,7 +1743,7 @@ def render_page(entry, date_str):
         + '<div class="hero">'
         f'<span class="hero-t">{esc(place)}</span>{hero_img}</div>'
         f"<h1>{esc(t)}</h1>"
-        f'<div class="meta">{sns_badge}{esc(place)} · {esc(entry["ty"])}</div>'
+        f'<div class="meta">{esc(place)} · {esc(entry["ty"])}</div>'
         + sns_hint
         + btns_html
         + '<div class="desc">' + render_desc(entry["ds"], entry) + "</div>"
