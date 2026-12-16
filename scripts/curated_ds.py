@@ -814,3 +814,19 @@ try:
             CURATED[_s]["ds"] = _rows[_s]["ds"]
 except Exception:  # noqa: BLE001
     pass
+
+# 2026-12-16: 타이베이 숙소·롯데월드 체크리스트를 명사형·단답형으로 개편한 뒤
+# ds_to_v3(구 4단 정규화)가 문장형으로 되돌려 덮어쓰던 문제를 막는다.
+# 이 두 글은 data.json 의 ds 를 정본으로 보고, CURATED 에 올려 정규화를 건너뛰게 한다.
+_DS_SYNC_SLUGS = ("224514847198", "224514934567")
+try:
+    import json as _json_ds
+    from pathlib import Path as _Path_ds
+    _rows_ds = {str(_e.get("slug")): _e for _e in _json_ds.loads(
+        (_Path_ds(__file__).resolve().parents[1] / "data.json").read_text(encoding="utf-8"))}
+    for _s in _DS_SYNC_SLUGS:
+        _row = _rows_ds.get(_s)
+        if _row and _row.get("ds"):
+            CURATED.setdefault(_s, {})["ds"] = _row["ds"]
+except Exception:  # noqa: BLE001
+    pass
