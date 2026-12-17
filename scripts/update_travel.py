@@ -1865,6 +1865,51 @@ def sitemap_insert(sitemap_text, slugs, lastmod):
 
 
 # ---------------------------------------------------------------------------
+# 제목 정리 — 예나님 지시(2026-12-17)
+#   "제목에는 투어 후기, 숙소 후기 이런 거 빼라고 했잖아. 그냥 그 자체,
+#    숙소에 대한 소개인 거야."
+#   → 새 글이 들어올 때도 제목에서 '후기' 표현을 걷어내 소개형으로 만든다.
+#   글자만 지우면 "솔직", "내돈내산" 같은 수식어가 남아 문장이 깨지므로
+#   수식어까지 통째로 지우고 문장부호·공백을 다시 정리한다.
+# ---------------------------------------------------------------------------
+TITLE_DROP_PATTERNS = (
+    r"내\s*돈\s*내\s*산\s*후기", r"솔직\s*후기", r"찐\s*후기", r"생생\s*후기",
+    r"리얼\s*후기", r"직접\s*다녀온\s*후기", r"다녀온\s*후기", r"방문\s*후기",
+    r"이용\s*후기", r"사용\s*후기", r"숙박\s*후기", r"체험\s*후기", r"탑승\s*후기",
+    r"관람\s*후기", r"예약\s*후기", r"구매\s*후기", r"내\s*돈\s*내\s*산",
+)
+TITLE_REPLACE_PATTERNS = (
+    (r"\s*,\s*후기까지", ""),
+    (r"\s*후기까지", ""),
+    (r"후기\s*보러", "정보 보러"),
+    (r"후기와", "정보와"),
+    (r"후기\s*정보", "정보"),
+)
+
+
+def clean_title(title):
+    """제목에서 '후기' 표현을 걷어내 소개형 제목으로 만든다."""
+    s = title or ""
+    if "후기" not in s:
+        return s
+    for pat in TITLE_DROP_PATTERNS:
+        s = re.sub(pat, " ", s)
+    for pat, rep in TITLE_REPLACE_PATTERNS:
+        s = re.sub(pat, rep, s)
+    s = re.sub(r"후기", " ", s)
+    s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\s*｜\s*", "｜", s)
+    s = re.sub(r"\s*\|", "｜", s)
+    s = re.sub(r"\s+([,!?\]\)…])", r"\1", s)
+    s = re.sub(r"([,·])(\s*[,·])+", r"\1", s)
+    s = re.sub(r"[,·]\s*(?=[!?\)\]]|$)", "", s)
+    s = re.sub(r"\(\s*\)", "", s)
+    s = re.sub(r"!\s*!", "!", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip(" ,·-｜|")
+
+
+# ---------------------------------------------------------------------------
 # 메인
 # ---------------------------------------------------------------------------
 
@@ -1923,7 +1968,7 @@ def build_entry(post, used=()):
     date_str = published.strftime("%Y-%m-%d") if published else datetime.now(KST).strftime("%Y-%m-%d")
 
     entry = {
-        "t": title.strip(),
+        "t": clean_title(title).strip(),
         "s": meta["s"],
         "c": meta["c"],
         "rg": meta["rg"],
