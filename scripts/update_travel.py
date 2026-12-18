@@ -808,14 +808,44 @@ TYPE_SPOT = ["축제", "명소", "일루미네이션", "벚꽃", "단풍", "불�
              "나들이", "트레킹"]
 
 
+# '서울근교'는 서울이 아니라 주변 경기권, '파리지앵'은 마카오 호텔 브랜드,
+# '사파리'는 사파(베트남)·파리(프랑스)와 다른 낱말이다. 지역을 판정하기 전에
+# 걷어내 잘못 잡히지 않게 한다.
+REGION_NOISE_WORDS = ("서울근교", "서울 근교", "파리지앵", "파리바게뜨", "사파리")
+
+
+def clean_region_text(text):
+    text = text or ""
+    for w in REGION_NOISE_WORDS:
+        text = text.replace(w, " ")
+    return text
+
+
+def region_key_hit(key, text):
+    """지역 키가 다른 낱말 안에 우연히 들어간 경우는 빼고 본다.
+    예: 사파리→'파리', 비즈니스·웰니스→'니스'."""
+    if not key or key not in text:
+        return False
+    start = 0
+    while True:
+        i = text.find(key, start)
+        if i < 0:
+            return False
+        prev = text[i - 1] if i > 0 else ""
+        if not prev or not ("가" <= prev <= "힣"):
+            return True
+        start = i + 1
+
+
 def _has_anchor(text):
     """여행 글임을 확실히 알려주는 단어(유형·지역)가 있는지."""
     for w in TRAVEL_WORDS:
         if w in text:
             return True
+    region_text = clean_region_text(text)
     for rule in REGION_RULES:
         for key in rule["keys"]:
-            if key in text:
+            if region_key_hit(key, region_text):
                 return True
     return False
 
@@ -881,15 +911,18 @@ def is_travel(title, tags, body_head=""):
             score += 2
         if w in clean_title:
             score += 2
+    region_title = clean_region_text(clean_title)
+    region_tags = [clean_region_text(t) for t in tags]
+    region_body = clean_region_text(body_head)
     for rule in REGION_RULES:
         for key in rule["keys"]:
-            if key in clean_title:
+            if region_key_hit(key, region_title):
                 score += 4
                 break
-            if any(key in t for t in tags):
+            if any(region_key_hit(key, t) for t in region_tags):
                 score += 2
                 break
-            if key in body_head:
+            if region_key_hit(key, region_body):
                 score += 1
                 break
     for w in SOFT_EXCLUDE:
@@ -987,7 +1020,8 @@ REGION_RULES = [
      "c": "이탈리아", "rg": "유럽", "ci": "로마"},
     {"keys": ["프라하", "체코"], "s": "해외", "c": "체코", "rg": "유럽",
      "ci": "프라하"},
-    {"keys": ["비엔나", "빈", "할슈타트", "오스트리아"], "s": "해외",
+    # '빈' 한 글자는 '캐빈파크'처럼 다른 낱말 안에도 들어가 뺐다(2026-12-19).
+    {"keys": ["비엔나", "할슈타트", "오스트리아"], "s": "해외",
      "c": "오스트리아", "rg": "유럽", "ci": "비엔나"},
     {"keys": ["이스탄불", "튀르키예", "터키", "카파도키아"], "s": "해외",
      "c": "튀르키예", "rg": "유럽", "ci": "이스탄불"},
@@ -1025,8 +1059,8 @@ REGION_RULES = [
     {"keys": ["인천", "송도", "강화도", "영종도", "을왕리", "월미도",
               "소래포구"], "s": "국내", "c": "국내", "rg": "인천", "ci": "인천"},
     {"keys": ["에버랜드", "용인", "이천", "포천", "가평", "파주", "양평",
-              "오산", "의왕", "남양주", "하남", "김포", "안산", "화성",
-              "여주", "경기 광주", "수원", "광명", "부천", "고양", "양주",
+              "오산", "의왕", "남양주", "하남", "김포", "안산", "화성", "동탄",
+              "여주", "경기 광주", "수원", "광명", "부천", "고양", "양주", "경기도",
               "시흥", "평택", "안성", "구리", "과천", "화담숲", "곤지암",
               "오이도", "대부도"], "s": "국내",
      "c": "국내", "rg": "경기", "ci": "경기"},
@@ -1056,29 +1090,40 @@ REGION_RULES = [
      "c": "일본", "rg": "일본", "ci": "도쿄"},
 ]
 
+# 도시 → (해당 rg, 카드에 붙일 도시 태그).
+# rg 가 같은 도시만 ci 로 덮어쓴다 — '서울근교'가 아산 글의 ci 를 '서울'로 바꾼 적이 있다.
 DOMESTIC_CITY = {
-    "서울": "서울", "인천": "인천", "부산": "부산", "경주": "경주",
-    "강릉": "강릉", "속초": "속초", "여수": "여수", "전주": "전주",
-    "군산": "군산", "목포": "목포", "포항": "포항", "안동": "안동",
-    "대구": "대구", "대전": "대전", "울산": "울산", "춘천": "춘천",
-    "평창": "평창", "제주": "제주", "서귀포": "서귀포", "태안": "태안",
-    "보령": "보령", "이천": "이천", "용인": "용인", "포천": "포천",
-    "가평": "가평", "오산": "오산", "의왕": "의왕", "양평": "양평",
+    "서울": ("서울", "서울"), "인천": ("인천", "인천"),
+    "부산": ("경상", "부산"), "경주": ("경상", "경주"), "포항": ("경상", "포항"),
+    "안동": ("경상", "안동"), "대구": ("경상", "대구"), "울산": ("경상", "울산"),
+    "강릉": ("강원", "강릉"), "속초": ("강원", "속초"),
+    "춘천": ("강원", "춘천"), "평창": ("강원", "평창"),
+    "여수": ("전라", "여수"), "전주": ("전라", "전주"),
+    "군산": ("전라", "군산"), "목포": ("전라", "목포"),
+    "대전": ("충청", "대전"), "태안": ("충청", "태안"), "보령": ("충청", "보령"),
+    "아산": ("충청", "아산"), "천안": ("충청", "천안"), "청주": ("충청", "청주"),
+    "제주": ("제주", "제주"), "서귀포": ("제주", "서귀포"),
+    "동탄": ("경기", "동탄"), "화성": ("경기", "화성"), "이천": ("경기", "이천"),
+    "용인": ("경기", "용인"), "포천": ("경기", "포천"), "가평": ("경기", "가평"),
+    "오산": ("경기", "오산"), "의왕": ("경기", "의왕"), "양평": ("경기", "양평"),
+    "에버랜드": ("경기", "에버랜드"),
 }
 
 
 def infer_meta(title, tags, body_head=""):
-    body = body_head or ""
+    title = clean_region_text(title)
+    tags = [clean_region_text(t) for t in tags]
+    body = clean_region_text(body_head or "")
     best = None
     best_score = 0
     for idx, rule in enumerate(REGION_RULES):
         score = 0
         for key in rule["keys"]:
-            if key in title:
+            if region_key_hit(key, title):
                 score += 6
-            if any(key in t for t in tags):
+            if any(region_key_hit(key, t) for t in tags):
                 score += 3
-            if key in body:
+            if region_key_hit(key, body):
                 score += 1
         if score > best_score:
             best_score = score
@@ -1086,10 +1131,10 @@ def infer_meta(title, tags, body_head=""):
     if best is None:
         return {"s": "기타", "c": "기타", "rg": "공통", "ci": "기타"}
     rule = dict(best[1])
-    # 국내는 도시명을 조금 더 구체적으로
+    # 국내는 도시명을 조금 더 구체적으로 (같은 권역의 도시일 때만)
     if rule["s"] == "국내":
-        for city, ci in DOMESTIC_CITY.items():
-            if city in title:
+        for city, (city_rg, ci) in DOMESTIC_CITY.items():
+            if city_rg == rule["rg"] and region_key_hit(city, title):
                 rule["ci"] = ci
                 break
     return {"s": rule["s"], "c": rule["c"], "rg": rule["rg"], "ci": rule["ci"]}
