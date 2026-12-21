@@ -519,11 +519,11 @@ def build_rss(rows, lm, verbose=True):
     prev = None
     first_dt = now
     # SNS 핫플처럼 블로그 글번호(n) 없이 큐레이션으로 올린 항목은 rows 끝(n=0)에
-    # 묶여 RSS 최신 50건에서 빠진다. 발행일(dp)이 가장 최신 블로그 글보다
+    # 묶여 RSS 최신 50건에서 빠진다. 발행일(dp)이 가장 최신 블로그 글만큼
     # 새로운 큐레이션 항목만 맨 앞에 넣어 새 소식이 피드에도 보이게 한다.
     newest_blog_dp = max((e.get("dp") or "" for e in rows if e.get("n")), default="")
     curated_top = [e for e in rows
-                   if not e.get("n") and (e.get("dp") or "") > newest_blog_dp]
+                   if not e.get("n") and (e.get("dp") or "") >= newest_blog_dp]
     curated_top.sort(key=lambda e: (e.get("dp") or "", e.get("insta_no") or 0), reverse=True)
     feed_rows = curated_top + rows[:max(0, RSS_LIMIT - len(curated_top))]
     for idx, e in enumerate(feed_rows):
