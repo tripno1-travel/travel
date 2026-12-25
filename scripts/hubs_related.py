@@ -374,7 +374,7 @@ def build_area_page(rows, kr, slug, group):
         for e in group:
             subs.setdefault(REGION_SLUG.get(e["rg"], "etc"), []).append(e)
         chips = []
-        for rslug, rkr in REGION_SLUG.items():
+        for rkr, rslug in REGION_SLUG.items():
             if rslug in subs:
                 chips.append(f'<a href="/area/korea-{rslug}.html">{esc(rkr)} '
                              f'<b>{len(subs[rslug])}</b></a>')
@@ -406,8 +406,8 @@ def build_region_page(rows, rkr, rslug, group):
         f'<p class="lead">국내 {esc(rkr)} 지역 숙소·투어·축제·여행 정보 글을 도시별로 모았습니다.</p>',
         hub_links(rows, active="area:korea"),
         '<h2 class="g">다른 국내 지역</h2><div class="hubbox">'
-        + "".join(f'<a href="/area/korea-{s}.html">{esc(k)}</a>'
-                  for s, k in REGION_SLUG.items()) + "</div>",
+        + "".join(f'<a href="/area/korea-{rslug}.html">{esc(rkr)}</a>'
+                  for rkr, rslug in REGION_SLUG.items()) + "</div>",
     ]
     for city, items in sorted(cities.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         parts.append(f'<h2 class="g">{esc(city)}<small>{len(items)}편</small></h2>')

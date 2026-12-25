@@ -9,7 +9,7 @@
 - [티켓·패스](https://trip.infotoday.kr/tickets/): 일본 티켓·패스 8개 최저가 비교 (성인 1인 기준)
 - [일일 투어](https://trip.infotoday.kr/tours/): 일본 일일 투어 4개 최저가 비교 (성인 1인 기준)
 - [이달의 쿠폰](https://trip.infotoday.kr/coupons/): 클룩·트립닷컴·아고다·마이리얼트립·여기어때 공식 할인코드·쿠폰 56건 (만료 제외)
-- [여행 가이드 전체 모음](https://trip.infotoday.kr/archive/): 기존 여행 가이드 845편을 한 페이지에서 검색·필터
+- [여행 가이드 전체 모음](https://trip.infotoday.kr/archive/): 기존 여행 가이드 846편을 한 페이지에서 검색·필터
 
 ## 도시별 허브
 - [오사카](https://trip.infotoday.kr/japan/osaka/): 6개 상품 (숙소 2 · 티켓·패스 4) — 유니버설 스튜디오 재팬 입장권과 오사카 주유패스, 간사이공항 교통패스, 난바·우메다 숙소를 함께 비교합니다.

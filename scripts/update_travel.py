@@ -58,7 +58,7 @@ RSS_URL = f"https://rss.blog.naver.com/{BLOG_ID}.xml"
 COUPON_URL = "https://coupon.infotoday.kr/"
 SIDEBAR_PICKS = [
     ("해외 겨울 추천 TOP 3", ["224503061453", "224501748780", "224501849439"]),
-    ("국내 겨울 추천 TOP 3", ["224491204787", "224492239366", "sns70"]),
+    ("국내 겨울 추천 TOP 3", ["224491204787", "224492239366", "sns71"]),
 ]
 AFF_BANNERS = [
     ("여기어때", "여기", "더블쿠폰 핫세일 · 숙소 할인",
